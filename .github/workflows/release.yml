@@ -22,12 +22,12 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Publish single-file Windows executables and zip archives
+      - name: Publish self-contained & framework-dependent packages
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           foreach ($rid in @('win-x86', 'win-x64', 'win-arm64')) {
-            Write-Host "Publishing $rid..."
+            Write-Host "Publishing self-contained $rid..."
             dotnet publish HardwareMonitor.csproj `
               -c Release `
               -r $rid `
@@ -36,12 +36,27 @@ jobs:
               -p:IncludeNativeLibrariesForSelfExtract=true `
               -p:DebugType=none `
               -p:DebugSymbols=false `
-              -o "publish/$rid"
+              -o "publish/$rid-sc"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
             Compress-Archive `
-              -Path "publish/$rid/HardwareMonitor.exe" `
-              -DestinationPath "dist/HardwareMonitor-$rid.zip" `
+              -Path "publish/$rid-sc/HardwareMonitor.exe" `
+              -DestinationPath "dist/HardwareMonitor-$rid-self-contained.zip" `
+              -Force
+
+            Write-Host "Publishing framework-dependent $rid..."
+            dotnet publish HardwareMonitor.csproj `
+              -c Release `
+              -r $rid `
+              --self-contained false `
+              -p:DebugType=none `
+              -p:DebugSymbols=false `
+              -o "publish/$rid-fd"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+            Compress-Archive `
+              -Path "publish/$rid-fd/*" `
+              -DestinationPath "dist/HardwareMonitor-$rid-framework-dependent.zip" `
               -Force
           }
 
