@@ -1,108 +1,12 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
-using System.Threading;
 
-internal class Program
-{
-  static void Main()
-  {
-    var cpuMonitor = new CpuMonitor();
+namespace HardwareMonitor.Services;
 
-    using var gpuMonitor = new GpuMonitor();
-
-    // Allow the CPU and GPU counters to collect their first samples.
-    Thread.Sleep(1000);
-
-    Console.WriteLine("Mini System Monitor");
-    Console.WriteLine("Press Ctrl+C to exit.\n");
-
-    using var cts = new CancellationTokenSource();
-
-    Console.CancelKeyPress += (_, e) =>
-    {
-      e.Cancel = true;
-      cts.Cancel();
-    };
-
-    while (!cts.IsCancellationRequested)
-    {
-      try
-      {
-        double cpuUsage = cpuMonitor.ReadUsage();
-        var gpu = gpuMonitor.Read();
-        var ram = RamMonitor.Read();
-
-        if (!Console.IsOutputRedirected)
-          Console.Clear();
-
-        Console.WriteLine("=================================");
-        Console.WriteLine("       SYSTEM PERFORMANCE");
-        Console.WriteLine("=================================\n");
-
-        // CPU
-        Console.WriteLine($"CPU Usage: {cpuUsage:F1}%");
-
-        // GPU
-        Console.WriteLine(
-            $"GPU Usage: {FormatPercent(gpu.UsagePercent)}");
-
-        // GPU Memory
-        Console.WriteLine("\nGPU Memory:");
-
-        Console.WriteLine(
-            $"  Dedicated: {FormatMemory(gpu.DedicatedBytes)}");
-
-        Console.WriteLine(
-            $"  Shared:    {FormatMemory(gpu.SharedBytes)}");
-
-        ulong? gpuTotal = gpu.DedicatedBytes.HasValue ||
-                          gpu.SharedBytes.HasValue
-            ? (gpu.DedicatedBytes ?? 0) +
-              (gpu.SharedBytes ?? 0)
-            : null;
-
-        Console.WriteLine(
-            $"  Combined:  {FormatMemory(gpuTotal)}");
-
-        // RAM
-        Console.WriteLine("\nRAM:");
-
-        Console.WriteLine(
-            $"  Usage: {ram.UsagePercent:F1}%");
-
-        Console.WriteLine(
-            $"  Used:  {FormatMemory(ram.UsedBytes)}");
-
-        Console.WriteLine(
-            $"  Total: {FormatMemory(ram.TotalBytes)}");
-
-        Console.WriteLine("\n=================================");
-        Console.WriteLine("Refreshing every second...");
-      }
-      catch (Exception ex)
-      {
-        Console.WriteLine($"Monitoring error: {ex.Message}");
-      }
-
-      cts.Token.WaitHandle.WaitOne(1000);
-    }
-  }
-
-  private static string FormatPercent(double? value)
-  {
-    return value.HasValue ? $"{value.Value:F1}%" : "N/A";
-  }
-
-  private static string FormatMemory(ulong? bytes)
-  {
-    return bytes.HasValue
-        ? $"{bytes.Value / 1024.0 / 1024.0 / 1024.0:F2} GiB"
-        : "N/A";
-  }
-}
+public sealed record HardwareSnapshot(
+    double CpuUsagePercent,
+    GpuSnapshot Gpu,
+    RamMonitor.RamSnapshot Ram);
 
 // =============================================
 // CPU MONITOR
@@ -255,18 +159,21 @@ public sealed class GpuMonitor : IDisposable
 
   private const string EngineCounterPath = @"\GPU Engine(*)\Utilization Percentage";
   private const string DedicatedCounterPath = @"\GPU Adapter Memory(*)\Dedicated Usage";
-  private const string SharedCounterPath = @"\GPU Adapter Memory(*)\Shared Usage";
+  private const uint DxgiAdapterFlagSoftware = 2;
 
+  private static readonly Guid IidDxgiFactory1 = new("770aae78-f26f-4dba-a829-253c83d1b387");
   private static readonly Regex PidPrefixRegex =
       new(@"^pid_\d+_", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
   private IntPtr _query;
   private IntPtr _engineCounter;
   private IntPtr _dedicatedCounter;
-  private IntPtr _sharedCounter;
+  private readonly ulong? _dedicatedTotalBytes;
 
   public GpuMonitor()
   {
+    _dedicatedTotalBytes = QueryTotalDedicatedVramBytes();
+
     if (PdhOpenQueryW(IntPtr.Zero, IntPtr.Zero, out _query) != ErrorSuccess)
     {
       _query = IntPtr.Zero;
@@ -275,11 +182,9 @@ public sealed class GpuMonitor : IDisposable
 
     _engineCounter = TryAddCounter(EngineCounterPath);
     _dedicatedCounter = TryAddCounter(DedicatedCounterPath);
-    _sharedCounter = TryAddCounter(SharedCounterPath);
 
     if (_engineCounter != IntPtr.Zero ||
-        _dedicatedCounter != IntPtr.Zero ||
-        _sharedCounter != IntPtr.Zero)
+        _dedicatedCounter != IntPtr.Zero)
     {
       // Prime rate counters (Utilization Percentage) for the next sample.
       _ = PdhCollectQueryData(_query);
@@ -291,14 +196,13 @@ public sealed class GpuMonitor : IDisposable
     if (_query == IntPtr.Zero ||
         PdhCollectQueryData(_query) != ErrorSuccess)
     {
-      return new GpuSnapshot(null, null, null);
+      return new GpuSnapshot(null, null, _dedicatedTotalBytes);
     }
 
     double? usage = ReadEngineUsage();
-    ulong? dedicated = ReadMemoryTotal(_dedicatedCounter);
-    ulong? shared = ReadMemoryTotal(_sharedCounter);
+    ulong? dedicatedUsed = ReadMemoryTotal(_dedicatedCounter);
 
-    return new GpuSnapshot(usage, dedicated, shared);
+    return new GpuSnapshot(usage, dedicatedUsed, _dedicatedTotalBytes);
   }
 
   private IntPtr TryAddCounter(string path)
@@ -404,6 +308,53 @@ public sealed class GpuMonitor : IDisposable
     return results;
   }
 
+  private static ulong? QueryTotalDedicatedVramBytes()
+  {
+    Guid iid = IidDxgiFactory1;
+    if (CreateDXGIFactory1(in iid, out IntPtr factory) != 0 || factory == IntPtr.Zero)
+      return null;
+
+    try
+    {
+      IntPtr factoryVtable = Marshal.ReadIntPtr(factory);
+      var enumAdapters1 = Marshal.GetDelegateForFunctionPointer<EnumAdapters1Delegate>(
+          Marshal.ReadIntPtr(factoryVtable, 12 * IntPtr.Size));
+
+      ulong total = 0;
+      uint index = 0;
+
+      while (enumAdapters1(factory, index++, out IntPtr adapter) == 0 && adapter != IntPtr.Zero)
+      {
+        try
+        {
+          IntPtr adapterVtable = Marshal.ReadIntPtr(adapter);
+          var getDesc1 = Marshal.GetDelegateForFunctionPointer<GetDesc1Delegate>(
+              Marshal.ReadIntPtr(adapterVtable, 10 * IntPtr.Size));
+
+          if (getDesc1(adapter, out DXGI_ADAPTER_DESC1 desc) == 0 &&
+              (desc.Flags & DxgiAdapterFlagSoftware) == 0)
+          {
+            total += desc.DedicatedVideoMemory;
+          }
+        }
+        finally
+        {
+          Marshal.Release(adapter);
+        }
+      }
+
+      return total > 0 ? total : null;
+    }
+    catch
+    {
+      return null;
+    }
+    finally
+    {
+      Marshal.Release(factory);
+    }
+  }
+
   public void Dispose()
   {
     if (_query != IntPtr.Zero)
@@ -412,13 +363,35 @@ public sealed class GpuMonitor : IDisposable
       _query = IntPtr.Zero;
       _engineCounter = IntPtr.Zero;
       _dedicatedCounter = IntPtr.Zero;
-      _sharedCounter = IntPtr.Zero;
     }
   }
 
   private readonly record struct CounterSample(
       string InstanceName,
       PDH_FMT_COUNTERVALUE Value);
+
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  private struct DXGI_ADAPTER_DESC1
+  {
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+    public string Description;
+    public uint VendorId;
+    public uint DeviceId;
+    public uint SubSysId;
+    public uint Revision;
+    public nuint DedicatedVideoMemory;
+    public nuint DedicatedSystemMemory;
+    public nuint SharedSystemMemory;
+    public uint LuidLowPart;
+    public int LuidHighPart;
+    public uint Flags;
+  }
+
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+  private delegate int EnumAdapters1Delegate(IntPtr factory, uint index, out IntPtr adapter);
+
+  [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+  private delegate int GetDesc1Delegate(IntPtr adapter, out DXGI_ADAPTER_DESC1 desc);
 
   [StructLayout(LayoutKind.Explicit, Size = 16)]
   private struct PDH_FMT_COUNTERVALUE
@@ -439,6 +412,9 @@ public sealed class GpuMonitor : IDisposable
     public IntPtr szName;
     public PDH_FMT_COUNTERVALUE FmtValue;
   }
+
+  [DllImport("dxgi.dll")]
+  private static extern int CreateDXGIFactory1(in Guid riid, out IntPtr ppFactory);
 
   [DllImport("pdh.dll", CharSet = CharSet.Unicode)]
   private static extern uint PdhOpenQueryW(
@@ -470,5 +446,5 @@ public sealed class GpuMonitor : IDisposable
 
 public sealed record GpuSnapshot(
     double? UsagePercent,
-    ulong? DedicatedBytes,
-    ulong? SharedBytes);
+    ulong? DedicatedUsedBytes,
+    ulong? DedicatedTotalBytes);
