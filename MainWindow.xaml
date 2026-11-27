@@ -29,7 +29,7 @@
         <!-- Title Bar -->
         <Border BorderBrush="{StaticResource DividerBrush}"
                 BorderThickness="0,0,0,1"
-                Padding="12,7,8,7">
+                Padding="14,7,8,7">
           <Grid>
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="Auto" />
@@ -119,11 +119,11 @@
         </Border>
 
         <!-- Body -->
-        <StackPanel Margin="16,13,16,15">
+        <StackPanel Margin="14,13,16,15">
           <!-- CPU Section -->
           <Grid Margin="0,0,0,14">
             <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="36" />
+              <ColumnDefinition Width="Auto" />
               <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
@@ -132,7 +132,7 @@
                      Height="24"
                      HorizontalAlignment="Center"
                      VerticalAlignment="Center"
-                     Margin="-4,0,0,0">
+                     Margin="0,2,14,0">
               <Viewbox.Resources>
                 <Style TargetType="Path">
                   <Setter Property="Fill" Value="{StaticResource SecondaryTextBrush}" />
@@ -169,7 +169,7 @@
           <!-- GPU Section -->
           <Grid Margin="0,0,0,14">
             <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="36" />
+              <ColumnDefinition Width="Auto" />
               <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
             <Grid.RowDefinitions>
@@ -182,7 +182,7 @@
                      Height="24"
                      HorizontalAlignment="Center"
                      VerticalAlignment="Center"
-                     Margin="-4,0,0,0">
+                     Margin="0,2,14,0">
               <Viewbox.Resources>
                 <Style TargetType="Path">
                   <Setter Property="Fill" Value="{StaticResource SecondaryTextBrush}" />
@@ -241,7 +241,7 @@
           <!-- RAM Section -->
           <Grid>
             <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="36" />
+              <ColumnDefinition Width="Auto" />
               <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
             <Grid.RowDefinitions>
@@ -254,7 +254,7 @@
                      Height="24"
                      HorizontalAlignment="Center"
                      VerticalAlignment="Center"
-                     Margin="-4,0,0,0">
+                     Margin="0,2,14,0">
               <Viewbox.Resources>
                 <Style TargetType="Path">
                   <Setter Property="Fill" Value="{StaticResource SecondaryTextBrush}" />
