@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
@@ -247,244 +246,226 @@ public static class RamMonitor
 
 public sealed class GpuMonitor : IDisposable
 {
-  private const string EngineCategory = "GPU Engine";
-  private const string MemoryCategory = "GPU Adapter Memory";
+  private const uint ErrorSuccess = 0x00000000;
+  private const uint PdhMoreData = 0x800007D2;
+  private const uint PdhFmtDouble = 0x00000200;
+  private const uint PdhFmtLarge = 0x00000400;
+  private const uint PdhCstatusValidData = 0x00000000;
+  private const uint PdhCstatusNewData = 0x00000001;
 
-  private const string EngineCounter = "Utilization Percentage";
-  private const string DedicatedCounter = "Dedicated Usage";
-  private const string SharedCounter = "Shared Usage";
+  private const string EngineCounterPath = @"\GPU Engine(*)\Utilization Percentage";
+  private const string DedicatedCounterPath = @"\GPU Adapter Memory(*)\Dedicated Usage";
+  private const string SharedCounterPath = @"\GPU Adapter Memory(*)\Shared Usage";
 
-  private readonly List<EngineEntry> _engines = new();
-  private readonly List<MemoryEntry> _memory = new();
+  private static readonly Regex PidPrefixRegex =
+      new(@"^pid_\d+_", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-  private DateTime _lastRefresh;
+  private IntPtr _query;
+  private IntPtr _engineCounter;
+  private IntPtr _dedicatedCounter;
+  private IntPtr _sharedCounter;
 
   public GpuMonitor()
   {
-    RefreshCounters();
+    if (PdhOpenQueryW(IntPtr.Zero, IntPtr.Zero, out _query) != ErrorSuccess)
+    {
+      _query = IntPtr.Zero;
+      return;
+    }
+
+    _engineCounter = TryAddCounter(EngineCounterPath);
+    _dedicatedCounter = TryAddCounter(DedicatedCounterPath);
+    _sharedCounter = TryAddCounter(SharedCounterPath);
+
+    if (_engineCounter != IntPtr.Zero ||
+        _dedicatedCounter != IntPtr.Zero ||
+        _sharedCounter != IntPtr.Zero)
+    {
+      // Prime rate counters (Utilization Percentage) for the next sample.
+      _ = PdhCollectQueryData(_query);
+    }
   }
 
   public GpuSnapshot Read()
   {
+    if (_query == IntPtr.Zero ||
+        PdhCollectQueryData(_query) != ErrorSuccess)
+    {
+      return new GpuSnapshot(null, null, null);
+    }
+
+    double? usage = ReadEngineUsage();
+    ulong? dedicated = ReadMemoryTotal(_dedicatedCounter);
+    ulong? shared = ReadMemoryTotal(_sharedCounter);
+
+    return new GpuSnapshot(usage, dedicated, shared);
+  }
+
+  private IntPtr TryAddCounter(string path)
+  {
+    return PdhAddEnglishCounterW(_query, path, IntPtr.Zero, out IntPtr counter) == ErrorSuccess
+        ? counter
+        : IntPtr.Zero;
+  }
+
+  private double? ReadEngineUsage()
+  {
+    var samples = ReadCounterArray(_engineCounter, PdhFmtDouble);
+    if (samples.Count == 0)
+      return null;
+
     var engineGroups = new Dictionary<string, double>();
 
-    // Aggregate utilization for each physical GPU engine.
-    foreach (var entry in _engines)
+    foreach (var sample in samples)
     {
-      try
-      {
-        double value = entry.Counter.NextValue();
+      double value = sample.Value.doubleValue;
+      if (!double.IsFinite(value) || value < 0)
+        continue;
 
-        if (!double.IsFinite(value) || value < 0)
-          continue;
-
-        engineGroups.TryGetValue(
-            entry.GroupKey,
-            out double existing);
-
-        engineGroups[entry.GroupKey] = existing + value;
-      }
-      catch
-      {
-        // An instance may disappear when a process exits.
-      }
+      // Strip the PID prefix so instances on the same physical engine aggregate together.
+      string groupKey = PidPrefixRegex.Replace(sample.InstanceName, "");
+      engineGroups.TryGetValue(groupKey, out double existing);
+      engineGroups[groupKey] = existing + value;
     }
 
-    double? usage = engineGroups.Count > 0
+    return engineGroups.Count > 0
         ? engineGroups.Values.Max(x => Math.Clamp(x, 0, 100))
         : null;
-
-    // Read GPU memory.
-    ulong dedicated = 0;
-    ulong shared = 0;
-
-    bool hasDedicated = false;
-    bool hasShared = false;
-
-    foreach (var entry in _memory)
-    {
-      if (entry.Dedicated != null)
-      {
-        ulong? value = TryReadRaw(entry.Dedicated);
-
-        if (value.HasValue)
-        {
-          dedicated += value.Value;
-          hasDedicated = true;
-        }
-      }
-
-      if (entry.Shared != null)
-      {
-        ulong? value = TryReadRaw(entry.Shared);
-
-        if (value.HasValue)
-        {
-          shared += value.Value;
-          hasShared = true;
-        }
-      }
-    }
-
-    // Refresh instance lists occasionally to detect newly started
-    // GPU processes and changing adapters.
-    if (DateTime.UtcNow - _lastRefresh >
-        TimeSpan.FromSeconds(15))
-    {
-      RefreshCounters();
-    }
-
-    return new GpuSnapshot(
-        usage,
-        hasDedicated ? dedicated : null,
-        hasShared ? shared : null);
   }
 
-  private static ulong? TryReadRaw(PerformanceCounter counter)
+  private static ulong? ReadMemoryTotal(IntPtr counter)
   {
-    try
-    {
-      long value = counter.RawValue;
-      return value >= 0 ? (ulong)value : 0;
-    }
-    catch
-    {
+    var samples = ReadCounterArray(counter, PdhFmtLarge);
+    if (samples.Count == 0)
       return null;
+
+    ulong total = 0;
+    foreach (var sample in samples)
+    {
+      long value = sample.Value.largeValue;
+      if (value > 0)
+        total += (ulong)value;
     }
+
+    return total;
   }
 
-  private void RefreshCounters()
+  private static List<CounterSample> ReadCounterArray(IntPtr counter, uint format)
   {
-    DisposeCounters();
+    var results = new List<CounterSample>();
+    if (counter == IntPtr.Zero)
+      return results;
 
-    // GPU ENGINE COUNTERS
+    uint bufferSize = 0;
+    uint status = PdhGetFormattedCounterArrayW(
+        counter,
+        format,
+        ref bufferSize,
+        out uint itemCount,
+        IntPtr.Zero);
+
+    if (status != PdhMoreData || bufferSize == 0 || itemCount == 0)
+      return results;
+
+    IntPtr buffer = Marshal.AllocHGlobal((int)bufferSize);
     try
     {
-      if (PerformanceCounterCategory.Exists(EngineCategory))
+      status = PdhGetFormattedCounterArrayW(
+          counter,
+          format,
+          ref bufferSize,
+          out itemCount,
+          buffer);
+
+      if (status != ErrorSuccess || itemCount == 0)
+        return results;
+
+      int itemSize = Marshal.SizeOf<PDH_FMT_COUNTERVALUE_ITEM>();
+      for (int i = 0; i < itemCount; i++)
       {
-        var category =
-            new PerformanceCounterCategory(EngineCategory);
+        IntPtr itemPtr = IntPtr.Add(buffer, i * itemSize);
+        var item = Marshal.PtrToStructure<PDH_FMT_COUNTERVALUE_ITEM>(itemPtr);
 
-        foreach (string instance in category.GetInstanceNames())
+        if (item.FmtValue.CStatus != PdhCstatusValidData &&
+            item.FmtValue.CStatus != PdhCstatusNewData)
         {
-          PerformanceCounter? counter = null;
-          try
-          {
-            counter = new PerformanceCounter(
-                EngineCategory,
-                EngineCounter,
-                instance,
-                true);
-
-            // Prime the counter for the next sample.
-            _ = counter.NextValue();
-
-            // Remove the PID so instances belonging to the
-            // same physical engine can be aggregated.
-            string groupKey = Regex.Replace(
-                instance,
-                @"^pid_\d+_",
-                "",
-                RegexOptions.IgnoreCase);
-
-            _engines.Add(
-                new EngineEntry(groupKey, counter));
-          }
-          catch
-          {
-            // Skip unavailable instances and avoid leaking the counter.
-            counter?.Dispose();
-          }
+          continue;
         }
+
+        string name = Marshal.PtrToStringUni(item.szName) ?? string.Empty;
+        results.Add(new CounterSample(name, item.FmtValue));
       }
     }
-    catch
+    finally
     {
-      // GPU engine counters are unavailable.
+      Marshal.FreeHGlobal(buffer);
     }
 
-    // GPU MEMORY COUNTERS
-    try
-    {
-      if (PerformanceCounterCategory.Exists(MemoryCategory))
-      {
-        var category =
-            new PerformanceCounterCategory(MemoryCategory);
-
-        foreach (string instance in category.GetInstanceNames())
-        {
-          PerformanceCounter? dedicated = null;
-          PerformanceCounter? shared = null;
-
-          try
-          {
-            dedicated = new PerformanceCounter(
-                MemoryCategory,
-                DedicatedCounter,
-                instance,
-                true);
-          }
-          catch
-          {
-            // Dedicated counter unavailable.
-          }
-
-          try
-          {
-            shared = new PerformanceCounter(
-                MemoryCategory,
-                SharedCounter,
-                instance,
-                true);
-          }
-          catch
-          {
-            // Shared counter unavailable.
-          }
-
-          if (dedicated != null || shared != null)
-          {
-            _memory.Add(
-                new MemoryEntry(dedicated, shared));
-          }
-        }
-      }
-    }
-    catch
-    {
-      // GPU memory counters are unavailable.
-    }
-
-    _lastRefresh = DateTime.UtcNow;
-  }
-
-  private void DisposeCounters()
-  {
-    foreach (var entry in _engines)
-      entry.Counter.Dispose();
-
-    foreach (var entry in _memory)
-    {
-      entry.Dedicated?.Dispose();
-      entry.Shared?.Dispose();
-    }
-
-    _engines.Clear();
-    _memory.Clear();
+    return results;
   }
 
   public void Dispose()
   {
-    DisposeCounters();
+    if (_query != IntPtr.Zero)
+    {
+      _ = PdhCloseQuery(_query);
+      _query = IntPtr.Zero;
+      _engineCounter = IntPtr.Zero;
+      _dedicatedCounter = IntPtr.Zero;
+      _sharedCounter = IntPtr.Zero;
+    }
   }
 
-  private sealed record EngineEntry(
-      string GroupKey,
-      PerformanceCounter Counter);
+  private readonly record struct CounterSample(
+      string InstanceName,
+      PDH_FMT_COUNTERVALUE Value);
 
-  private sealed record MemoryEntry(
-      PerformanceCounter? Dedicated,
-      PerformanceCounter? Shared);
+  [StructLayout(LayoutKind.Explicit, Size = 16)]
+  private struct PDH_FMT_COUNTERVALUE
+  {
+    [FieldOffset(0)]
+    public uint CStatus;
+
+    [FieldOffset(8)]
+    public long largeValue;
+
+    [FieldOffset(8)]
+    public double doubleValue;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  private struct PDH_FMT_COUNTERVALUE_ITEM
+  {
+    public IntPtr szName;
+    public PDH_FMT_COUNTERVALUE FmtValue;
+  }
+
+  [DllImport("pdh.dll", CharSet = CharSet.Unicode)]
+  private static extern uint PdhOpenQueryW(
+      IntPtr szDataSource,
+      IntPtr dwUserData,
+      out IntPtr phQuery);
+
+  [DllImport("pdh.dll", CharSet = CharSet.Unicode)]
+  private static extern uint PdhAddEnglishCounterW(
+      IntPtr hQuery,
+      string szFullCounterPath,
+      IntPtr dwUserData,
+      out IntPtr phCounter);
+
+  [DllImport("pdh.dll")]
+  private static extern uint PdhCollectQueryData(IntPtr hQuery);
+
+  [DllImport("pdh.dll", CharSet = CharSet.Unicode)]
+  private static extern uint PdhGetFormattedCounterArrayW(
+      IntPtr hCounter,
+      uint dwFormat,
+      ref uint lpdwBufferSize,
+      out uint lpdwItemCount,
+      IntPtr itemBuffer);
+
+  [DllImport("pdh.dll")]
+  private static extern uint PdhCloseQuery(IntPtr hQuery);
 }
 
 public sealed record GpuSnapshot(
