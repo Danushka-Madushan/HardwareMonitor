@@ -62,6 +62,42 @@
             <StackPanel Grid.Column="2"
                         Orientation="Horizontal"
                         VerticalAlignment="Center">
+              <Button x:Name="MenuButton"
+                      Style="{StaticResource TitleBarButtonStyle}"
+                      ToolTip="Menu"
+                      Click="MenuButton_Click"
+                      Margin="0,0,1,0">
+                <Grid Width="14" Height="14">
+                  <Path Width="10"
+                        Height="6"
+                        Stretch="Uniform"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        StrokeThickness="1.35"
+                        StrokeStartLineCap="Round"
+                        StrokeEndLineCap="Round"
+                        StrokeLineJoin="Round"
+                        Data="M 1.5,2 L 6,6.5 L 10.5,2">
+                    <Path.Style>
+                      <Style TargetType="Path">
+                        <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding IsDrawerOpen}" Value="True">
+                            <Setter Property="Stroke" Value="{StaticResource AccentCyanBrush}" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </Path.Style>
+                  </Path>
+                  <Ellipse Width="5"
+                           Height="5"
+                           HorizontalAlignment="Right"
+                           VerticalAlignment="Top"
+                           Fill="{StaticResource AccentCyanBrush}"
+                           Visibility="{Binding HasPendingUpdate, Converter={StaticResource BoolToVis}}" />
+                </Grid>
+              </Button>
+
               <Button x:Name="PinButton"
                       Style="{StaticResource TitleBarButtonStyle}"
                       ToolTip="Pin on top"
@@ -314,6 +350,143 @@
                        Margin="0,5,0,0" />
           </Grid>
         </StackPanel>
+
+        <!-- Expandable Dropdown Drawer (Menu / About / Future Sections) -->
+        <Border BorderBrush="{StaticResource DividerBrush}"
+                BorderThickness="0,1,0,0"
+                Background="#18000000"
+                Padding="14,9,14,10"
+                Visibility="{Binding IsDrawerOpen, Converter={StaticResource BoolToVis}}">
+          <StackPanel>
+            <!-- Miniature Dropdown Menu (Extensible for future items e.g. Settings) -->
+            <StackPanel Orientation="Horizontal"
+                        Visibility="{Binding IsMenuOpen, Converter={StaticResource BoolToVis}}">
+              <Button Style="{StaticResource CompactActionButtonStyle}"
+                      Content="About"
+                      Click="AboutMenuButton_Click" />
+            </StackPanel>
+
+            <!-- About Section -->
+            <StackPanel Visibility="{Binding IsAboutOpen, Converter={StaticResource BoolToVis}}">
+              <Grid Margin="0,0,0,4">
+                <TextBlock Text="HardwareMonitor"
+                           Foreground="{StaticResource PrimaryTextBrush}"
+                           FontSize="12"
+                           FontWeight="SemiBold"
+                           VerticalAlignment="Center" />
+                <TextBlock Text="{Binding CurrentVersionText}"
+                           Foreground="{StaticResource AccentCyanBrush}"
+                           FontSize="11.5"
+                           FontWeight="SemiBold"
+                           HorizontalAlignment="Right"
+                           VerticalAlignment="Center" />
+              </Grid>
+
+              <Grid Margin="0,0,0,7">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock Text="By "
+                             Foreground="{StaticResource SecondaryTextBrush}"
+                             FontSize="11.5" />
+                  <TextBlock Text="{Binding AuthorName}"
+                             Foreground="{StaticResource PrimaryTextBrush}"
+                             FontSize="11.5"
+                             Margin="0,0,6,0" />
+                  <TextBlock Text="·"
+                             Foreground="{StaticResource SecondaryTextBrush}"
+                             FontSize="11.5"
+                             Margin="0,0,6,0" />
+                  <Button Style="{StaticResource LinkButtonStyle}"
+                          Content="GitHub"
+                          Click="RepoLinkButton_Click" />
+                </StackPanel>
+
+                <TextBlock Text="{Binding RuntimeVariantText}"
+                           Foreground="{StaticResource SecondaryTextBrush}"
+                           FontSize="10.5"
+                           HorizontalAlignment="Right"
+                           VerticalAlignment="Center" />
+              </Grid>
+
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Button Grid.Column="0"
+                        Style="{StaticResource CompactActionButtonStyle}"
+                        Content="Check for updates"
+                        Click="CheckUpdateButton_Click" />
+                <TextBlock Grid.Column="1"
+                           Text="{Binding ManualCheckStatusText}"
+                           Foreground="{StaticResource SecondaryTextBrush}"
+                           FontSize="11"
+                           TextTrimming="CharacterEllipsis"
+                           HorizontalAlignment="Right"
+                           VerticalAlignment="Center"
+                           Margin="8,0,0,0" />
+              </Grid>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+
+        <!-- Update Confirmation & Miniature Download Progress Bar -->
+        <Border BorderBrush="{StaticResource DividerBrush}"
+                BorderThickness="0,1,0,0"
+                Background="#1A1CC8E5"
+                Padding="14,8,14,9"
+                Visibility="{Binding IsUpdateBannerVisible, Converter={StaticResource BoolToVis}}">
+          <StackPanel>
+            <!-- Confirmation State -->
+            <Grid Visibility="{Binding IsUpdateConfirmationVisible, Converter={StaticResource BoolToVis}}">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+              <TextBlock Grid.Column="0"
+                         Text="{Binding UpdatePromptText}"
+                         Foreground="{StaticResource PrimaryTextBrush}"
+                         FontSize="11.5"
+                         FontWeight="SemiBold"
+                         TextTrimming="CharacterEllipsis"
+                         VerticalAlignment="Center"
+                         Margin="0,0,8,0" />
+              <Button Grid.Column="1"
+                      Style="{StaticResource AccentActionButtonStyle}"
+                      Content="Update"
+                      Click="ConfirmUpdateButton_Click"
+                      Margin="0,0,4,0" />
+              <Button Grid.Column="2"
+                      Style="{StaticResource CompactActionButtonStyle}"
+                      Content="Later"
+                      Click="DismissUpdateButton_Click" />
+            </Grid>
+
+            <!-- Miniature Download Progress State -->
+            <StackPanel Visibility="{Binding IsDownloadingUpdate, Converter={StaticResource BoolToVis}}">
+              <Grid Margin="0,0,0,5">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0"
+                           Text="{Binding DownloadProgressText}"
+                           Foreground="{StaticResource PrimaryTextBrush}"
+                           FontSize="11"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center"
+                           Margin="0,0,8,0" />
+                <Button Grid.Column="1"
+                        Style="{StaticResource CompactActionButtonStyle}"
+                        Content="Cancel"
+                        Click="CancelDownloadButton_Click" />
+              </Grid>
+              <ProgressBar Style="{StaticResource MinimalProgressBarStyle}"
+                           Height="4"
+                           Value="{Binding DownloadProgressPercent, Mode=OneWay}" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
       </StackPanel>
     </Border>
   </Grid>
