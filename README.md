@@ -33,7 +33,7 @@ It is built entirely on .NET 10 WPF and native Windows APIs, with no third-party
 - **NVIDIA GPU temperature badge**, queried optionally via runtime `nvapi64.dll` / `nvapi.dll` with green/amber/red thermal thresholds (auto-hidden on non-NVIDIA systems).
 - **GPU memory tracking**, showing dedicated VRAM and shared system memory strictly on your primary gaming GPU.
 - **Silent & manual self-updating**, checking GitHub Releases in the background on launch with inline confirmation and a miniature download progress bar.
-- **Clean floating widget**: a dark, borderless card that you can drag anywhere on screen, with an expandable title-bar menu and About section.
+- **Clean floating widget**: a dark, borderless card that you can drag anywhere on screen, with a switchable **Compact Mode** single-row bar and an expandable title-bar menu.
 - **Always-on-top pin**, so the widget stays visible over games and full-screen apps.
 - **Sharp on any display**, with per-monitor DPI awareness for high-resolution and multi-monitor setups.
 - **Portable and dependency-free**: the standalone build is a single `.exe` with zero third-party packages.
@@ -79,6 +79,7 @@ Get the latest build from the [Releases](https://github.com/Danushka-Madushan/Ha
 | Action | How |
 | --- | --- |
 | **Move the widget** | Click and drag anywhere on it |
+| **Switch Compact / Normal view** | Click the dropdown chevron (`▾`) and choose **Compact Mode** / **Normal Mode** (remembered on next launch) |
 | **Menu & About / Updates** | Click the dropdown chevron (`▾`) next to the pin icon |
 | **Keep it on top** | Click the pin icon in the title bar |
 | **Minimize** | Click the minimize button in the title bar |

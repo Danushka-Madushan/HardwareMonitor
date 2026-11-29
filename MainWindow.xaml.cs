@@ -1,22 +1,74 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using HardwareMonitor.ViewModels;
 
 namespace HardwareMonitor;
 
 public partial class MainWindow : Window
 {
+  private const double NormalModeWidth = 340.0;
   private readonly MainViewModel _viewModel = new();
 
   public MainWindow()
   {
     InitializeComponent();
     DataContext = _viewModel;
-    Loaded += (_, _) => _viewModel.Start(Dispatcher);
-    Closed += (_, _) => _viewModel.Dispose();
+    ApplyWindowModeSizing(clampToScreen: false);
+    _viewModel.PropertyChanged += ViewModel_PropertyChanged;
+    Loaded += (_, _) =>
+    {
+      ClampToWorkArea();
+      _viewModel.Start(Dispatcher);
+    };
+    Closed += (_, _) =>
+    {
+      _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
+      _viewModel.Dispose();
+    };
+  }
+
+  private void ViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+  {
+    if (e.PropertyName == nameof(MainViewModel.IsCompactMode))
+      ApplyWindowModeSizing(clampToScreen: true);
+  }
+
+  private void ApplyWindowModeSizing(bool clampToScreen)
+  {
+    if (_viewModel.IsCompactMode)
+    {
+      Width = double.NaN;
+      SizeToContent = SizeToContent.WidthAndHeight;
+    }
+    else
+    {
+      SizeToContent = SizeToContent.Height;
+      Width = NormalModeWidth;
+    }
+
+    if (clampToScreen)
+      Dispatcher.BeginInvoke(ClampToWorkArea, DispatcherPriority.Loaded);
+  }
+
+  private void ClampToWorkArea()
+  {
+    if (!IsLoaded)
+      return;
+
+    Rect workArea = SystemParameters.WorkArea;
+    if (Left + ActualWidth > workArea.Right)
+      Left = Math.Max(workArea.Left, workArea.Right - ActualWidth);
+    if (Top + ActualHeight > workArea.Bottom)
+      Top = Math.Max(workArea.Top, workArea.Bottom - ActualHeight);
+    if (Left < workArea.Left)
+      Left = workArea.Left;
+    if (Top < workArea.Top)
+      Top = workArea.Top;
   }
 
   private void Card_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -33,6 +85,11 @@ public partial class MainWindow : Window
   private void MenuButton_Click(object sender, RoutedEventArgs e)
   {
     _viewModel.ToggleDropdownMenu();
+  }
+
+  private void ToggleModeButton_Click(object sender, RoutedEventArgs e)
+  {
+    _viewModel.ToggleDisplayMode();
   }
 
   private void AboutMenuButton_Click(object sender, RoutedEventArgs e)

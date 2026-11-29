@@ -26,6 +26,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
   private readonly CancellationTokenSource _cts = new();
   private readonly UpdateService _updateService = new();
+  private readonly string? _settingsFilePath;
   private CancellationTokenSource? _downloadCts;
   private Task? _pollingTask;
   private ReleaseAssetInfo? _pendingRelease;
@@ -35,6 +36,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
   private string _cpuDetailText = "Peak Thread: --";
   private string _cpuTooltipText = "CPU utilization";
   private string _gpuHeaderText = "GPU USAGE";
+  private string _gpuCompactNameText = "GPU";
   private double _gpuUsagePercent;
   private string _gpuUsageText = "N/A";
   private bool _hasGpuTemperature;
@@ -47,6 +49,17 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
   private string _ramDetailText = "Used: -- / --";
   private string _ramTooltipText = "Physical memory and commit charge";
   private bool _isPinned = true;
+  private bool _isCompactMode;
+
+  public MainViewModel() : this(null)
+  {
+  }
+
+  internal MainViewModel(string? settingsFilePath)
+  {
+    _settingsFilePath = settingsFilePath;
+    _isCompactMode = AppSettingsService.Load(_settingsFilePath).IsCompactMode;
+  }
 
   private DrawerSection _activeDrawerSection = DrawerSection.None;
   private bool _hasPendingUpdate;
@@ -88,6 +101,12 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
   {
     get => _gpuHeaderText;
     private set => SetField(ref _gpuHeaderText, value);
+  }
+
+  public string GpuCompactNameText
+  {
+    get => _gpuCompactNameText;
+    private set => SetField(ref _gpuCompactNameText, value);
   }
 
   public double GpuUsagePercent
@@ -161,6 +180,23 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     get => _isPinned;
     set => SetField(ref _isPinned, value);
   }
+
+  public bool IsCompactMode
+  {
+    get => _isCompactMode;
+    private set
+    {
+      if (SetField(ref _isCompactMode, value))
+      {
+        OnPropertyChanged(nameof(IsNormalMode));
+        OnPropertyChanged(nameof(ToggleModeMenuText));
+      }
+    }
+  }
+
+  public bool IsNormalMode => !_isCompactMode;
+
+  public string ToggleModeMenuText => _isCompactMode ? "Normal Mode" : "Compact Mode";
 
   public string CurrentVersionText => _updateService.CurrentVersionDisplay;
 
@@ -260,6 +296,13 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     ActiveDrawerSection = ActiveDrawerSection == DrawerSection.About
         ? DrawerSection.None
         : DrawerSection.About;
+  }
+
+  public void ToggleDisplayMode()
+  {
+    IsCompactMode = !IsCompactMode;
+    ActiveDrawerSection = DrawerSection.None;
+    AppSettingsService.Save(new AppSettings(IsCompactMode), _settingsFilePath);
   }
 
   public void DismissUpdateBanner()
@@ -511,6 +554,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
   internal void ApplyGpu(GpuSnapshot gpu)
   {
     GpuHeaderText = FormatGpuHeaderName(gpu.AdapterName);
+    GpuCompactNameText = FormatCompactGpuName(gpu.AdapterName);
     GpuUsagePercent = gpu.UsagePercent.HasValue
         ? Math.Clamp(gpu.UsagePercent.Value, 0.0, 100.0)
         : 0.0;
@@ -565,10 +609,43 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
   internal static string FormatGpuHeaderName(string? adapterName)
   {
-    if (string.IsNullOrWhiteSpace(adapterName))
-      return "GPU USAGE";
+    string cleaned = CleanTrademarkMarkers(adapterName);
+    return string.IsNullOrWhiteSpace(cleaned) ? "GPU USAGE" : cleaned;
+  }
 
-    string cleaned = adapterName
+  internal static string FormatCompactGpuName(string? adapterName)
+  {
+    string cleaned = CleanTrademarkMarkers(adapterName);
+    if (string.IsNullOrWhiteSpace(cleaned))
+      return "GPU";
+
+    string[] prefixes =
+    [
+      "NVIDIA GeForce ",
+      "NVIDIA ",
+      "AMD Radeon ",
+      "AMD ",
+      "Intel "
+    ];
+
+    foreach (string prefix in prefixes)
+    {
+      if (cleaned.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+      {
+        string remainder = cleaned[prefix.Length..].Trim();
+        return string.IsNullOrWhiteSpace(remainder) ? "GPU" : remainder;
+      }
+    }
+
+    return cleaned;
+  }
+
+  private static string CleanTrademarkMarkers(string? text)
+  {
+    if (string.IsNullOrWhiteSpace(text))
+      return string.Empty;
+
+    string cleaned = text
         .Replace("(TM)", string.Empty, StringComparison.OrdinalIgnoreCase)
         .Replace("(R)", string.Empty, StringComparison.OrdinalIgnoreCase)
         .Trim();
@@ -576,7 +653,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     while (cleaned.Contains("  ", StringComparison.Ordinal))
       cleaned = cleaned.Replace("  ", " ", StringComparison.Ordinal);
 
-    return string.IsNullOrWhiteSpace(cleaned) ? "GPU USAGE" : cleaned;
+    return cleaned;
   }
 
   internal static GpuTemperatureLevel ClassifyGpuTemperature(int celsius)
