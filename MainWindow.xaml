@@ -266,6 +266,7 @@
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBlock Grid.Column="0"
                            Text="{Binding GpuHeaderText}"
@@ -275,7 +276,48 @@
                            TextTrimming="CharacterEllipsis"
                            Margin="0,0,8,0"
                            VerticalAlignment="Bottom" />
-                <TextBlock Grid.Column="1"
+                <Border Grid.Column="1"
+                        BorderThickness="1"
+                        CornerRadius="3"
+                        Padding="5,1"
+                        Margin="0,0,8,0"
+                        VerticalAlignment="Center"
+                        Visibility="{Binding HasGpuTemperature, Converter={StaticResource BoolToVis}}">
+                  <Border.Style>
+                    <Style TargetType="Border">
+                      <Setter Property="Background" Value="#146CC4A1" />
+                      <Setter Property="BorderBrush" Value="#406CC4A1" />
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding GpuTemperatureLevel}" Value="Warm">
+                          <Setter Property="Background" Value="#1AF59E0B" />
+                          <Setter Property="BorderBrush" Value="#55F59E0B" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding GpuTemperatureLevel}" Value="Hot">
+                          <Setter Property="Background" Value="#1EEF4444" />
+                          <Setter Property="BorderBrush" Value="#60EF4444" />
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </Border.Style>
+                  <TextBlock Text="{Binding GpuTemperatureText}"
+                             FontSize="11"
+                             FontWeight="SemiBold">
+                    <TextBlock.Style>
+                      <Style TargetType="TextBlock">
+                        <Setter Property="Foreground" Value="#7ED4AD" />
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding GpuTemperatureLevel}" Value="Warm">
+                            <Setter Property="Foreground" Value="#FBBF24" />
+                          </DataTrigger>
+                          <DataTrigger Binding="{Binding GpuTemperatureLevel}" Value="Hot">
+                            <Setter Property="Foreground" Value="#F87171" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </TextBlock.Style>
+                  </TextBlock>
+                </Border>
+                <TextBlock Grid.Column="2"
                            Text="{Binding GpuUsageText}"
                            Foreground="{StaticResource PrimaryTextBrush}"
                            FontSize="14"

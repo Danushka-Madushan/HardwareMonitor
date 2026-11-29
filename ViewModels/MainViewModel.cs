@@ -12,6 +12,13 @@ public enum DrawerSection
   About
 }
 
+public enum GpuTemperatureLevel
+{
+  Normal,
+  Warm,
+  Hot
+}
+
 public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 {
   private const double BytesPerMb = 1024.0 * 1024.0;
@@ -30,6 +37,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
   private string _gpuHeaderText = "GPU USAGE";
   private double _gpuUsagePercent;
   private string _gpuUsageText = "N/A";
+  private bool _hasGpuTemperature;
+  private string _gpuTemperatureText = string.Empty;
+  private GpuTemperatureLevel _gpuTemperatureLevel = GpuTemperatureLevel.Normal;
   private string _gpuMemoryDetailText = "VRAM: -- / --";
   private string _gpuTooltipText = "Primary GPU utilization and memory";
   private double _ramUsagePercent;
@@ -90,6 +100,24 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
   {
     get => _gpuUsageText;
     private set => SetField(ref _gpuUsageText, value);
+  }
+
+  public bool HasGpuTemperature
+  {
+    get => _hasGpuTemperature;
+    private set => SetField(ref _hasGpuTemperature, value);
+  }
+
+  public string GpuTemperatureText
+  {
+    get => _gpuTemperatureText;
+    private set => SetField(ref _gpuTemperatureText, value);
+  }
+
+  public GpuTemperatureLevel GpuTemperatureLevel
+  {
+    get => _gpuTemperatureLevel;
+    private set => SetField(ref _gpuTemperatureLevel, value);
   }
 
   public string GpuMemoryDetailText
@@ -480,13 +508,21 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         $"Utility: {CpuUsagePercent:F1}% | Peak Thread: {cpu.PeakThreadPercent:F1}%{clockPart} | Cores: {cpu.PhysicalCores}C / {cpu.LogicalProcessors}T{hybridPart}";
   }
 
-  private void ApplyGpu(GpuSnapshot gpu)
+  internal void ApplyGpu(GpuSnapshot gpu)
   {
     GpuHeaderText = FormatGpuHeaderName(gpu.AdapterName);
     GpuUsagePercent = gpu.UsagePercent.HasValue
         ? Math.Clamp(gpu.UsagePercent.Value, 0.0, 100.0)
         : 0.0;
     GpuUsageText = FormatPercent(gpu.UsagePercent);
+
+    HasGpuTemperature = gpu.TemperatureCelsius.HasValue;
+    GpuTemperatureText = gpu.TemperatureCelsius.HasValue
+        ? $"{gpu.TemperatureCelsius.Value}°C"
+        : string.Empty;
+    GpuTemperatureLevel = gpu.TemperatureCelsius.HasValue
+        ? ClassifyGpuTemperature(gpu.TemperatureCelsius.Value)
+        : GpuTemperatureLevel.Normal;
 
     string vramPair = FormatCompactMemoryPair(gpu.DedicatedUsedBytes, gpu.DedicatedTotalBytes);
     if (gpu.IsIntegrated && gpu.SharedUsedBytes.HasValue)
@@ -506,8 +542,11 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         ? "Unknown GPU"
         : gpu.IsIntegrated ? $"{gpu.AdapterName} (iGPU)" : gpu.AdapterName;
     string sharedFull = FormatCompactMemoryPair(gpu.SharedUsedBytes, gpu.SharedTotalBytes);
+    string tempPart = gpu.TemperatureCelsius.HasValue
+        ? $" | Temp: {gpu.TemperatureCelsius.Value}°C"
+        : string.Empty;
     GpuTooltipText =
-        $"{adapterLabel}\n3D/Compute: {GpuUsageText} | Dedicated: {vramPair} | Shared: {sharedFull}";
+        $"{adapterLabel}\n3D/Compute: {GpuUsageText}{tempPart} | Dedicated: {vramPair} | Shared: {sharedFull}";
   }
 
   private void ApplyRam(RamSnapshot ram)
@@ -538,6 +577,16 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
       cleaned = cleaned.Replace("  ", " ", StringComparison.Ordinal);
 
     return string.IsNullOrWhiteSpace(cleaned) ? "GPU USAGE" : cleaned;
+  }
+
+  internal static GpuTemperatureLevel ClassifyGpuTemperature(int celsius)
+  {
+    if (celsius >= 83)
+      return GpuTemperatureLevel.Hot;
+    if (celsius >= 70)
+      return GpuTemperatureLevel.Warm;
+
+    return GpuTemperatureLevel.Normal;
   }
 
   internal static string FormatPercent(double? value)
