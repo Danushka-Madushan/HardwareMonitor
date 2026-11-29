@@ -6,6 +6,9 @@
     <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <Version>1.2.0</Version>
+    <Authors>Danushka-Madushan</Authors>
+    <RepositoryUrl>https://github.com/Danushka-Madushan/HardwareMonitor</RepositoryUrl>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>icon.ico</ApplicationIcon>
     <DefaultItemExcludes>$(DefaultItemExcludes);HardwareMonitor.Tests\**</DefaultItemExcludes>

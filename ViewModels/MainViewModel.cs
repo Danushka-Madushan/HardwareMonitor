@@ -5,13 +5,23 @@ using HardwareMonitor.Services;
 
 namespace HardwareMonitor.ViewModels;
 
+public enum DrawerSection
+{
+  None,
+  Menu,
+  About
+}
+
 public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 {
   private const double BytesPerMb = 1024.0 * 1024.0;
   private const double BytesPerGb = BytesPerMb * 1024.0;
 
   private readonly CancellationTokenSource _cts = new();
+  private readonly UpdateService _updateService = new();
+  private CancellationTokenSource? _downloadCts;
   private Task? _pollingTask;
+  private ReleaseAssetInfo? _pendingRelease;
 
   private double _cpuUsagePercent;
   private string _cpuUsageText = "--";
@@ -27,6 +37,16 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
   private string _ramDetailText = "Used: -- / --";
   private string _ramTooltipText = "Physical memory and commit charge";
   private bool _isPinned = true;
+
+  private DrawerSection _activeDrawerSection = DrawerSection.None;
+  private bool _hasPendingUpdate;
+  private bool _isUpdateBannerVisible;
+  private bool _isDownloadingUpdate;
+  private bool _isCheckingUpdates;
+  private double _downloadProgressPercent;
+  private string _downloadProgressText = string.Empty;
+  private string _updatePromptText = string.Empty;
+  private string _manualCheckStatusText = string.Empty;
 
   public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -114,12 +134,266 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     set => SetField(ref _isPinned, value);
   }
 
+  public string CurrentVersionText => _updateService.CurrentVersionDisplay;
+
+  public string RuntimeVariantText => _updateService.RuntimeVariantDisplay;
+
+  public string AuthorName => UpdateService.AuthorName;
+
+  public string RepositoryUrl => UpdateService.RepositoryUrl;
+
+  public DrawerSection ActiveDrawerSection
+  {
+    get => _activeDrawerSection;
+    private set
+    {
+      if (SetField(ref _activeDrawerSection, value))
+      {
+        OnPropertyChanged(nameof(IsDrawerOpen));
+        OnPropertyChanged(nameof(IsMenuOpen));
+        OnPropertyChanged(nameof(IsAboutOpen));
+      }
+    }
+  }
+
+  public bool IsDrawerOpen => _activeDrawerSection != DrawerSection.None;
+
+  public bool IsMenuOpen => _activeDrawerSection == DrawerSection.Menu;
+
+  public bool IsAboutOpen => _activeDrawerSection == DrawerSection.About;
+
+  public bool HasPendingUpdate
+  {
+    get => _hasPendingUpdate;
+    private set => SetField(ref _hasPendingUpdate, value);
+  }
+
+  public bool IsUpdateBannerVisible
+  {
+    get => _isUpdateBannerVisible;
+    private set
+    {
+      if (SetField(ref _isUpdateBannerVisible, value))
+        OnPropertyChanged(nameof(IsUpdateConfirmationVisible));
+    }
+  }
+
+  public bool IsDownloadingUpdate
+  {
+    get => _isDownloadingUpdate;
+    private set
+    {
+      if (SetField(ref _isDownloadingUpdate, value))
+        OnPropertyChanged(nameof(IsUpdateConfirmationVisible));
+    }
+  }
+
+  public bool IsUpdateConfirmationVisible => _isUpdateBannerVisible && !_isDownloadingUpdate;
+
+  public bool IsCheckingUpdates
+  {
+    get => _isCheckingUpdates;
+    private set => SetField(ref _isCheckingUpdates, value);
+  }
+
+  public double DownloadProgressPercent
+  {
+    get => _downloadProgressPercent;
+    private set => SetField(ref _downloadProgressPercent, value);
+  }
+
+  public string DownloadProgressText
+  {
+    get => _downloadProgressText;
+    private set => SetField(ref _downloadProgressText, value);
+  }
+
+  public string UpdatePromptText
+  {
+    get => _updatePromptText;
+    private set => SetField(ref _updatePromptText, value);
+  }
+
+  public string ManualCheckStatusText
+  {
+    get => _manualCheckStatusText;
+    private set => SetField(ref _manualCheckStatusText, value);
+  }
+
+  public void ToggleDropdownMenu()
+  {
+    ActiveDrawerSection = ActiveDrawerSection == DrawerSection.None
+        ? DrawerSection.Menu
+        : DrawerSection.None;
+  }
+
+  public void OpenAboutSection()
+  {
+    ActiveDrawerSection = ActiveDrawerSection == DrawerSection.About
+        ? DrawerSection.None
+        : DrawerSection.About;
+  }
+
+  public void DismissUpdateBanner()
+  {
+    if (!IsDownloadingUpdate)
+      IsUpdateBannerVisible = false;
+  }
+
+  public void CancelDownload()
+  {
+    _downloadCts?.Cancel();
+  }
+
   public void Start(Dispatcher dispatcher)
   {
     if (_pollingTask is not null)
       return;
 
     _pollingTask = Task.Run(() => PollLoopAsync(dispatcher, _cts.Token));
+    _ = RunSilentStartupUpdateCheckAsync(dispatcher, _cts.Token);
+  }
+
+  public async Task CheckForUpdatesManualAsync(Dispatcher dispatcher)
+  {
+    if (IsCheckingUpdates || IsDownloadingUpdate)
+      return;
+
+    IsCheckingUpdates = true;
+    ManualCheckStatusText = "Checking for updates...";
+
+    try
+    {
+      UpdateCheckResult result = await _updateService.CheckForUpdateAsync(_cts.Token).ConfigureAwait(false);
+      await dispatcher.InvokeAsync(
+          () => ApplyUpdateCheckResult(result, isSilent: false),
+          DispatcherPriority.Normal,
+          _cts.Token);
+    }
+    catch (OperationCanceledException)
+    {
+      // Window closing.
+    }
+    catch
+    {
+      await dispatcher.InvokeAsync(
+          () => ManualCheckStatusText = "Unable to check for updates.",
+          DispatcherPriority.Normal);
+    }
+    finally
+    {
+      if (!_cts.IsCancellationRequested)
+      {
+        await dispatcher.InvokeAsync(() => IsCheckingUpdates = false, DispatcherPriority.Normal);
+      }
+    }
+  }
+
+  public async Task ConfirmAndInstallUpdateAsync(Dispatcher dispatcher)
+  {
+    ReleaseAssetInfo? release = _pendingRelease;
+    if (release is null || IsDownloadingUpdate)
+      return;
+
+    _downloadCts?.Dispose();
+    _downloadCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+    CancellationToken ct = _downloadCts.Token;
+
+    IsDownloadingUpdate = true;
+    IsUpdateBannerVisible = true;
+    DownloadProgressPercent = 0;
+    DownloadProgressText = $"Downloading {release.TagName}...";
+
+    var progress = new Progress<UpdateDownloadProgress>(p =>
+    {
+      dispatcher.BeginInvoke(() =>
+      {
+        DownloadProgressPercent = p.Percent;
+        DownloadProgressText = p.TotalBytes.HasValue && p.TotalBytes.Value > 0
+            ? $"Downloading {p.Percent:F0}% ({FormatMemory((ulong)p.BytesReceived)} / {FormatMemory((ulong)p.TotalBytes.Value)})"
+            : $"Downloading {FormatMemory((ulong)p.BytesReceived)}...";
+      });
+    });
+
+    try
+    {
+      string extractedDir = await _updateService
+          .DownloadAndExtractUpdateAsync(release, progress, ct)
+          .ConfigureAwait(false);
+
+      await dispatcher.InvokeAsync(() =>
+      {
+        DownloadProgressPercent = 100.0;
+        DownloadProgressText = "Applying update & restarting...";
+        _updateService.LaunchUpdaterAndExit(extractedDir);
+      }, DispatcherPriority.Normal, ct);
+    }
+    catch (OperationCanceledException)
+    {
+      await dispatcher.InvokeAsync(() =>
+      {
+        IsDownloadingUpdate = false;
+        DownloadProgressPercent = 0;
+        DownloadProgressText = string.Empty;
+        UpdatePromptText = $"Update {release.TagName} available";
+      }, DispatcherPriority.Normal);
+    }
+    catch
+    {
+      await dispatcher.InvokeAsync(() =>
+      {
+        IsDownloadingUpdate = false;
+        DownloadProgressPercent = 0;
+        DownloadProgressText = string.Empty;
+        UpdatePromptText = $"Download failed for {release.TagName}";
+        ManualCheckStatusText = "Download failed. Try again.";
+      }, DispatcherPriority.Normal);
+    }
+  }
+
+  private async Task RunSilentStartupUpdateCheckAsync(Dispatcher dispatcher, CancellationToken ct)
+  {
+    try
+    {
+      await Task.Delay(TimeSpan.FromSeconds(1.5), ct).ConfigureAwait(false);
+      UpdateCheckResult result = await _updateService.CheckForUpdateAsync(ct).ConfigureAwait(false);
+
+      if (result.Status == UpdateCheckStatus.UpdateAvailable)
+      {
+        await dispatcher.InvokeAsync(
+            () => ApplyUpdateCheckResult(result, isSilent: true),
+            DispatcherPriority.Normal,
+            ct);
+      }
+    }
+    catch
+    {
+      // Silent startup check must never surface errors or interrupt the user.
+    }
+  }
+
+  internal void ApplyUpdateCheckResult(UpdateCheckResult result, bool isSilent)
+  {
+    switch (result.Status)
+    {
+      case UpdateCheckStatus.UpdateAvailable when result.Release is not null:
+        _pendingRelease = result.Release;
+        HasPendingUpdate = true;
+        UpdatePromptText = $"Update {result.Release.TagName} available";
+        IsUpdateBannerVisible = true;
+        ManualCheckStatusText = $"Update {result.Release.TagName} available";
+        break;
+
+      case UpdateCheckStatus.UpToDate:
+        if (!isSilent)
+          ManualCheckStatusText = $"Up to date ({CurrentVersionText})";
+        break;
+
+      case UpdateCheckStatus.Failed:
+        if (!isSilent)
+          ManualCheckStatusText = "Unable to check for updates.";
+        break;
+    }
   }
 
   private async Task PollLoopAsync(Dispatcher dispatcher, CancellationToken ct)
@@ -310,12 +584,19 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
       return false;
 
     field = value;
-    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+    OnPropertyChanged(propertyName);
     return true;
+  }
+
+  private void OnPropertyChanged([CallerMemberName] string? propertyName = null)
+  {
+    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
   }
 
   public void Dispose()
   {
+    _downloadCts?.Cancel();
+    _downloadCts?.Dispose();
     _cts.Cancel();
     _cts.Dispose();
   }
