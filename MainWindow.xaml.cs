@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -27,6 +28,51 @@ public partial class MainWindow : Window
       return;
 
     DragMove();
+  }
+
+  private void MenuButton_Click(object sender, RoutedEventArgs e)
+  {
+    _viewModel.ToggleDropdownMenu();
+  }
+
+  private void AboutMenuButton_Click(object sender, RoutedEventArgs e)
+  {
+    _viewModel.OpenAboutSection();
+  }
+
+  private void RepoLinkButton_Click(object sender, RoutedEventArgs e)
+  {
+    try
+    {
+      Process.Start(new ProcessStartInfo(_viewModel.RepositoryUrl)
+      {
+        UseShellExecute = true
+      });
+    }
+    catch
+    {
+      // Ignore if no default browser is registered.
+    }
+  }
+
+  private async void CheckUpdateButton_Click(object sender, RoutedEventArgs e)
+  {
+    await _viewModel.CheckForUpdatesManualAsync(Dispatcher);
+  }
+
+  private async void ConfirmUpdateButton_Click(object sender, RoutedEventArgs e)
+  {
+    await _viewModel.ConfirmAndInstallUpdateAsync(Dispatcher);
+  }
+
+  private void DismissUpdateButton_Click(object sender, RoutedEventArgs e)
+  {
+    _viewModel.DismissUpdateBanner();
+  }
+
+  private void CancelDownloadButton_Click(object sender, RoutedEventArgs e)
+  {
+    _viewModel.CancelDownload();
   }
 
   private void PinButton_Click(object sender, RoutedEventArgs e)
