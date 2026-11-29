@@ -9,7 +9,7 @@
   --ifm-color-primary-darkest: #1394ab;
   --ifm-color-primary-contrast: #091519;
   --ifm-color-primary-tint: #162e35;
-  --ifm-table-cell-padding: 0.5rem;
+  --ifm-table-cell-padding: 1rem;
 
   --bg: #181a1e;
   --surface: #23262b;
@@ -166,7 +166,7 @@ code {
 .title-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: center;
   gap: 0.75rem;
   margin-block-end: 0.75rem;
