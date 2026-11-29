@@ -29,20 +29,21 @@ It is built entirely on .NET 10 WPF and native Windows APIs, with no third-party
 
 ## Features
 
-- **Live CPU, GPU, and RAM usage**, updated every second.
-- **GPU memory tracking**, showing dedicated VRAM used out of total.
-- **Readable units**: values below 1 GB are shown in MB, and larger values in GB.
-- **Clean floating widget**: a dark, borderless card that you can drag anywhere on screen.
+- **Live CPU, GPU, and RAM telemetry**, updated every second with hover tooltips for deep diagnostics.
+- **NVIDIA GPU temperature badge**, queried optionally via runtime `nvapi64.dll` / `nvapi.dll` with green/amber/red thermal thresholds (auto-hidden on non-NVIDIA systems).
+- **GPU memory tracking**, showing dedicated VRAM and shared system memory strictly on your primary gaming GPU.
+- **Silent & manual self-updating**, checking GitHub Releases in the background on launch with inline confirmation and a miniature download progress bar.
+- **Clean floating widget**: a dark, borderless card that you can drag anywhere on screen, with an expandable title-bar menu and About section.
 - **Always-on-top pin**, so the widget stays visible over games and full-screen apps.
 - **Sharp on any display**, with per-monitor DPI awareness for high-resolution and multi-monitor setups.
-- **Portable and dependency-free**: the standalone build is a single `.exe` that runs without installing anything.
+- **Portable and dependency-free**: the standalone build is a single `.exe` with zero third-party packages.
 
 ### What it monitors
 
 | Metric | What you see |
 | --- | --- |
 | **CPU** | Windows Task Manager-aligned processor utility (%), hottest single-thread bottleneck saturation (%), and live effective boost clock (GHz) |
-| **GPU** | Primary high-performance GPU 3D/Compute/VR utilization (%), dedicated VRAM used / total, and shared GPU memory usage |
+| **GPU** | Primary high-performance GPU 3D/Compute/VR utilization (%), thermal-coded temperature badge (°C on supported NVIDIA GPUs), dedicated VRAM used / total, and shared GPU memory usage |
 | **RAM** | Physical memory utilization (%), used / total, and Windows commit charge (%) |
 
 ## Download
@@ -78,6 +79,7 @@ Get the latest build from the [Releases](https://github.com/Danushka-Madushan/Ha
 | Action | How |
 | --- | --- |
 | **Move the widget** | Click and drag anywhere on it |
+| **Menu & About / Updates** | Click the dropdown chevron (`▾`) next to the pin icon |
 | **Keep it on top** | Click the pin icon in the title bar |
 | **Minimize** | Click the minimize button in the title bar |
 | **Close** | Click the close button in the title bar |
@@ -156,9 +158,10 @@ Each monitor reads directly from Windows, and a background timer samples all thr
 | Component | Responsibility | Native / .NET mechanism |
 | --- | --- | --- |
 | `CpuMonitor` | Task Manager CPU utility %, peak thread bottleneck %, live clock | `pdh.dll` (`\Processor Information(_Total)\% Processor Utility` & `% Processor Performance`), `ntdll.dll` (`NtQuerySystemInformation`), `kernel32.dll` (`GetLogicalProcessorInformationEx`), `powrprof.dll` (`CallNtPowerInformation`) |
-| `GpuMonitor` | Primary gaming GPU 3D/Compute load, dedicated & shared VRAM | `dxgi.dll` (`IDXGIFactory6::EnumAdapterByGpuPreference`), `gdi32.dll` (`D3DKMTQueryAdapterInfo`), LUID-filtered `pdh.dll` (`\GPU Engine`, `\GPU Adapter Memory`) |
+| `GpuMonitor` | Primary gaming GPU 3D/Compute load, temperature (°C), dedicated & shared VRAM | `dxgi.dll` (`IDXGIFactory6::EnumAdapterByGpuPreference`), `gdi32.dll` (`D3DKMTQueryAdapterInfo`), optional runtime `nvapi64.dll` / `nvapi.dll` (`NvApiGpuTelemetry`), LUID-filtered `pdh.dll` (`\GPU Engine`, `\GPU Adapter Memory`) |
 | `RamMonitor` | Physical RAM used/total, available RAM, cache & commit charge | `kernel32.dll` (`GlobalMemoryStatusEx`, `K32GetPerformanceInfo`) |
-| `MainViewModel` | Resilient 1-second sampling and UI binding | `PeriodicTimer`, WPF `Dispatcher`, `INotifyPropertyChanged` |
+| `UpdateService` | Silent & manual GitHub Releases check, SHA-256 verification & self-swap | `HttpClient`, `System.Text.Json`, `ZipFile`, detached PowerShell updater |
+| `MainViewModel` | Resilient 1-second sampling, expandable drawer & update state | `PeriodicTimer`, WPF `Dispatcher`, `INotifyPropertyChanged` |
 
 ### Project structure
 
@@ -167,21 +170,29 @@ HardwareMonitor/
 ├── .github/workflows/
 │   └── release.yml                  # Build and release workflow (6 packages)
 ├── docs/
+│   ├── app.js                       # GitHub Releases version & size hydration
 │   ├── icon.svg                     # Project logo
-│   └── screenshot.png               # Application preview
-├── HardwareMonitor.Tests/           # Unit tests for monitor calculations and parsing
+│   ├── index.html                   # GitHub Pages landing & download site
+│   ├── screenshot.png               # Application preview
+│   └── styles.css                   # Flat dark theme matching widget colors
+├── HardwareMonitor.Tests/
+│   ├── MonitorLogicTests.cs         # CPU/GPU/RAM parsing, selection & formatting tests
+│   ├── NvApiTests.cs                # NVAPI layout, thermal tier & fallback tests
+│   └── UpdateServiceTests.cs        # Versioning, JSON parsing & SHA-256 update tests
 ├── Services/
 │   ├── CpuMonitor.cs                # CPU utility, peak thread, and boost clock monitor
-│   ├── GpuMonitor.cs                # Primary GPU selection, 3D/Compute load, VRAM monitor
+│   ├── GpuMonitor.cs                # Primary GPU selection, load, temp, and VRAM monitor
 │   ├── HardwareSnapshots.cs         # Immutable snapshot records
+│   ├── NvApiGpuTelemetry.cs         # Optional runtime-loaded NVIDIA NVAPI reader
 │   ├── PdhQuerySession.cs           # Reusable PDH query and unmanaged buffer helper
-│   └── RamMonitor.cs                # Physical RAM and commit charge monitor
+│   ├── RamMonitor.cs                # Physical RAM and commit charge monitor
+│   └── UpdateService.cs             # GitHub Releases self-updater service
 ├── ViewModels/
-│   └── MainViewModel.cs             # Polling loop, formatting, bindable properties
+│   └── MainViewModel.cs             # Polling loop, drawer/update state, bindable properties
 ├── App.xaml                         # Theme brushes, button styles, ProgressBar template
 ├── App.xaml.cs
-├── MainWindow.xaml                  # Widget layout, tooltips, and vector icons
-├── MainWindow.xaml.cs               # Drag, pin, minimize, and close handlers
+├── MainWindow.xaml                  # Widget layout, tooltips, About drawer, and icons
+├── MainWindow.xaml.cs               # Drag, menu/update actions, pin, minimize, close
 ├── HardwareMonitor.csproj           # .NET 10 WPF project configuration
 ├── app.manifest                     # Administrator elevation and PerMonitorV2 DPI awareness
 ├── icon.ico                         # Application and taskbar icon

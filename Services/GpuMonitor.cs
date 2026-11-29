@@ -10,6 +10,7 @@ public sealed class GpuMonitor : IDisposable
 {
   private const uint DxgiAdapterFlagSoftware = 2;
   private const uint DxgiGpuPreferenceHighPerformance = 2;
+  private const uint NvidiaVendorId = 0x10DE;
   private const int IDxgiFactory1EnumAdapters1Slot = 12;
   private const int IDxgiFactory6EnumAdapterByGpuPreferenceSlot = 29;
   private const int IDxgiAdapter1GetDesc1Slot = 10;
@@ -27,6 +28,7 @@ public sealed class GpuMonitor : IDisposable
   private readonly Dictionary<string, double> _fallbackEngineGroups = new(StringComparer.OrdinalIgnoreCase);
 
   private GpuAdapterInfo? _adapter;
+  private NvApiGpuTelemetry? _nvApi;
   private IntPtr _engineCounter;
   private IntPtr _dedicatedCounter;
   private IntPtr _sharedCounter;
@@ -43,20 +45,26 @@ public sealed class GpuMonitor : IDisposable
   {
     ObjectDisposedException.ThrowIf(_disposed, this);
 
+    double? nvUsage = null;
+    int? temperatureCelsius = null;
+    if (_nvApi is not null)
+      _ = _nvApi.TryRead(out nvUsage, out temperatureCelsius);
+
     if (_adapter is null || !_pdh.IsOpen || !_pdh.Collect())
     {
       HandleEmptyOrFailedTick();
       return new GpuSnapshot(
           _adapter?.Name,
           _adapter?.IsIntegrated ?? false,
-          null,
+          nvUsage,
+          temperatureCelsius,
           null,
           _adapter?.DedicatedTotalBytes,
           null,
           _adapter?.SharedTotalBytes);
     }
 
-    double? usage = ReadGamingEngineUsage();
+    double? usage = nvUsage ?? ReadGamingEngineUsage();
     ulong? dedicatedUsed = ReadMemorySum(_dedicatedCounter);
     ulong? sharedUsed = ReadMemorySum(_sharedCounter);
 
@@ -69,6 +77,7 @@ public sealed class GpuMonitor : IDisposable
         _adapter.Name,
         _adapter.IsIntegrated,
         usage,
+        temperatureCelsius,
         dedicatedUsed,
         _adapter.DedicatedTotalBytes,
         sharedUsed,
@@ -91,12 +100,20 @@ public sealed class GpuMonitor : IDisposable
     _consecutiveEmptyOrFailedTicks = 0;
 
     _pdh.Reset();
+    _nvApi?.Dispose();
+    _nvApi = null;
     _engineCounter = IntPtr.Zero;
     _dedicatedCounter = IntPtr.Zero;
     _sharedCounter = IntPtr.Zero;
 
     _adapter = DiscoverPrimaryAdapter();
-    if (_adapter is null || !_pdh.Open())
+    if (_adapter is null)
+      return;
+
+    if (_adapter.VendorId == NvidiaVendorId)
+      _nvApi = NvApiGpuTelemetry.TryCreate(_adapter.Name);
+
+    if (!_pdh.Open())
       return;
 
     string luidToken = FormatLuidToken(_adapter.LuidHighPart, _adapter.LuidLowPart);
@@ -410,7 +427,8 @@ public sealed class GpuMonitor : IDisposable
         desc.SharedSystemMemory,
         isIntegrated,
         isSoftware,
-        isComputeOnly);
+        isComputeOnly,
+        desc.VendorId);
     return true;
   }
 
@@ -457,6 +475,8 @@ public sealed class GpuMonitor : IDisposable
       return;
 
     _disposed = true;
+    _nvApi?.Dispose();
+    _nvApi = null;
     _pdh.Dispose();
   }
 
@@ -468,7 +488,8 @@ public sealed class GpuMonitor : IDisposable
       ulong SharedTotalBytes,
       bool IsIntegrated,
       bool IsSoftware,
-      bool IsComputeOnly);
+      bool IsComputeOnly,
+      uint VendorId = 0);
 
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
   private struct DXGI_ADAPTER_DESC1

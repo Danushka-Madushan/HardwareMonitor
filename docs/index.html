@@ -224,11 +224,12 @@
               <line x1="8" x2="16" y1="21" y2="21" />
               <line x1="12" x2="12" y1="17" y2="21" />
             </svg>
-            <h3>Primary GPU Isolation</h3>
+            <h3>Primary GPU &amp; Thermal Sensor</h3>
           </div>
           <p>
-            Selects your primary discrete GPU via <code>IDXGIFactory6</code> and
-            <code>D3DKMTQueryAdapterInfo</code>, isolating 3D/Compute/VR load from video decode noise.
+            Selects your discrete GPU via <code>IDXGIFactory6</code> and reads hardware core load
+            and live <code>°C</code> temperatures via optional NVIDIA <code>nvapi</code> with automatic
+            <code>PDH</code> fallback.
           </p>
         </article>
 

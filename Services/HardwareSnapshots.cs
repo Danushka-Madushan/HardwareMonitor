@@ -12,6 +12,7 @@ public sealed record GpuSnapshot(
     string? AdapterName,
     bool IsIntegrated,
     double? UsagePercent,
+    int? TemperatureCelsius,
     ulong? DedicatedUsedBytes,
     ulong? DedicatedTotalBytes,
     ulong? SharedUsedBytes,
