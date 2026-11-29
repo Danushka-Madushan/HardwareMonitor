@@ -73,5 +73,62 @@
     }
   }
 
+  function initModePreviewTabs() {
+    const tablist = document.querySelector('[role="tablist"]');
+    if (!tablist) return;
+
+    const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
+    if (tabs.length === 0) return;
+
+    const selectTab = (nextTab, moveFocus = false) => {
+      for (const tab of tabs) {
+        const isSelected = tab === nextTab;
+        tab.setAttribute("aria-selected", isSelected ? "true" : "false");
+        tab.tabIndex = isSelected ? 0 : -1;
+
+        const panelId = tab.dataset.panel;
+        const panel = panelId ? document.getElementById(panelId) : null;
+        if (panel) {
+          panel.hidden = !isSelected;
+          if (isSelected) {
+            panel.tabIndex = 0;
+          } else {
+            panel.removeAttribute("tabindex");
+          }
+        }
+      }
+
+      if (moveFocus) {
+        nextTab.focus();
+      }
+    };
+
+    for (const tab of tabs) {
+      tab.addEventListener("click", () => selectTab(tab));
+    }
+
+    tablist.addEventListener("keydown", (event) => {
+      const currentIndex = tabs.indexOf(document.activeElement);
+      if (currentIndex < 0) return;
+
+      let nextIndex = -1;
+      if (event.key === "ArrowRight") {
+        nextIndex = (currentIndex + 1) % tabs.length;
+      } else if (event.key === "ArrowLeft") {
+        nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+      } else if (event.key === "Home") {
+        nextIndex = 0;
+      } else if (event.key === "End") {
+        nextIndex = tabs.length - 1;
+      } else {
+        return;
+      }
+
+      event.preventDefault();
+      selectTab(tabs[nextIndex], true);
+    });
+  }
+
+  initModePreviewTabs();
   hydrateLatestRelease();
 })();

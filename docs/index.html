@@ -38,7 +38,7 @@
   </header>
 
   <main class="container main-content">
-    <!-- 1. Hero: Name, Summary & Widget Preview -->
+    <!-- 1. Hero: Name, Summary & Toggleable Widget Preview -->
     <section class="hero-section">
       <div class="hero-copy">
         <div class="title-row">
@@ -47,9 +47,7 @@
         </div>
 
         <p class="intro-summary">
-          A flat, always-on-top .NET 10 WPF widget built for Windows gamers. Switch between the full
-          detail card and a single-row Compact Mode bar to track Task Manager-aligned CPU utility,
-          GPU load, NVIDIA °C temperatures, VRAM, and RAM commit pressure with zero third-party packages.
+          Always-on-top Windows telemetry widget for live CPU, GPU temperature &amp; VRAM, and RAM usage.
         </p>
 
         <div class="download-actions">
@@ -80,10 +78,30 @@
         </div>
       </div>
 
-      <figure class="hero-preview">
-        <div class="preview-stack">
-          <div class="preview-item">
-            <span class="preview-label">Normal Mode</span>
+      <div class="hero-preview">
+        <div class="mode-tabs" role="tablist" aria-label="Widget preview mode">
+          <button type="button"
+                  role="tab"
+                  id="tab-normal"
+                  class="mode-tab"
+                  data-panel="panel-normal"
+                  aria-selected="true"
+                  tabindex="0">Normal Mode</button>
+          <button type="button"
+                  role="tab"
+                  id="tab-compact"
+                  class="mode-tab"
+                  data-panel="panel-compact"
+                  aria-selected="false"
+                  tabindex="-1">Compact Mode</button>
+        </div>
+
+        <div class="preview-stage">
+          <div id="panel-normal"
+               class="preview-panel"
+               role="tabpanel"
+               aria-labelledby="tab-normal"
+               tabindex="0">
             <div class="preview-box">
               <img src="normal.png"
                    class="preview-normal"
@@ -95,21 +113,24 @@
             </div>
           </div>
 
-          <div class="preview-item">
-            <span class="preview-label">Compact Mode</span>
+          <div id="panel-compact"
+               class="preview-panel"
+               role="tabpanel"
+               aria-labelledby="tab-compact"
+               hidden>
             <div class="preview-box">
               <img src="compact.png"
                    class="preview-compact"
                    alt="HardwareMonitor widget in Compact Mode displaying a single-row bar with CPU, GPU temperature and load, RAM usage, and window controls"
                    width="557"
                    height="40"
-                   fetchpriority="high"
                    decoding="async">
             </div>
           </div>
         </div>
-        <figcaption>Switch between Normal and Compact modes anytime · settings persist across updates.</figcaption>
-      </figure>
+
+        <p class="preview-caption">Switch modes anytime from the widget dropdown · preference persists automatically.</p>
+      </div>
     </section>
 
     <!-- 2. Download Section -->
@@ -308,7 +329,7 @@
             <h3>Normal &amp; Compact Modes</h3>
           </div>
           <p>
-            Toggle between the detailed card and a low-profile single-row bar anytime—saved
+            Toggle between the detailed card and a low-profile single-row bar anytime, saved
             automatically across restarts, portable moves, and self-updates with zero dependencies.
           </p>
         </article>
