@@ -47,9 +47,9 @@
         </div>
 
         <p class="intro-summary">
-          A flat, always-on-top .NET 10 WPF widget built for Windows gamers. Tracks Task Manager-aligned
-          CPU utility, hottest thread bottlenecks, primary discrete GPU 3D/Compute load, VRAM, and RAM
-          commit pressure with zero third-party dependencies.
+          A flat, always-on-top .NET 10 WPF widget built for Windows gamers. Switch between the full
+          detail card and a single-row Compact Mode bar to track Task Manager-aligned CPU utility,
+          GPU load, NVIDIA °C temperatures, VRAM, and RAM commit pressure with zero third-party packages.
         </p>
 
         <div class="download-actions">
@@ -81,14 +81,34 @@
       </div>
 
       <figure class="hero-preview">
-        <div class="preview-box">
-          <img src="screenshot.png"
-               alt="HardwareMonitor floating widget showing CPU, GPU, and RAM utilization bars"
-               width="340"
-               height="264"
-               decoding="async">
+        <div class="preview-stack">
+          <div class="preview-item">
+            <span class="preview-label">Normal Mode</span>
+            <div class="preview-box">
+              <img src="normal.png"
+                   class="preview-normal"
+                   alt="HardwareMonitor widget in Normal Mode displaying CPU utility, NVIDIA GPU temperature badge and VRAM, and RAM usage bars"
+                   width="324"
+                   height="248"
+                   fetchpriority="high"
+                   decoding="async">
+            </div>
+          </div>
+
+          <div class="preview-item">
+            <span class="preview-label">Compact Mode</span>
+            <div class="preview-box">
+              <img src="compact.png"
+                   class="preview-compact"
+                   alt="HardwareMonitor widget in Compact Mode displaying a single-row bar with CPU, GPU temperature and load, RAM usage, and window controls"
+                   width="557"
+                   height="40"
+                   fetchpriority="high"
+                   decoding="async">
+            </div>
+          </div>
         </div>
-        <figcaption>Pinned floating widget with PerMonitorV2 DPI scaling.</figcaption>
+        <figcaption>Switch between Normal and Compact modes anytime · settings persist across updates.</figcaption>
       </figure>
     </section>
 
@@ -285,11 +305,11 @@
               <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
               <path d="m9 12 2 2 4-4" />
             </svg>
-            <h3>Portable &amp; Dependency-Free</h3>
+            <h3>Normal &amp; Compact Modes</h3>
           </div>
           <p>
-            No installer and zero external NuGet dependencies in the application binary. Drag
-            anywhere, pin on top, and monitor at 1-second intervals with minimal footprint.
+            Toggle between the detailed card and a low-profile single-row bar anytime—saved
+            automatically across restarts, portable moves, and self-updates with zero dependencies.
           </p>
         </article>
       </div>

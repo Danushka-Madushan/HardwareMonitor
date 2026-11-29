@@ -199,7 +199,7 @@
                                 Margin="0,0,7,0" />
                 <StackPanel Grid.Column="1"
                             VerticalAlignment="Center"
-                            MinWidth="74">
+                            MinWidth="82">
                   <Grid Margin="0,0,0,3">
                     <Grid.ColumnDefinitions>
                       <ColumnDefinition Width="*" />
@@ -209,14 +209,16 @@
                                Text="CPU"
                                Foreground="{StaticResource PrimaryTextBrush}"
                                FontSize="12"
-                               VerticalAlignment="Center" />
+                               VerticalAlignment="Bottom" />
                     <TextBlock Grid.Column="1"
                                Text="{Binding CpuUsageText}"
                                Foreground="{StaticResource PrimaryTextBrush}"
                                FontSize="12.5"
                                FontWeight="SemiBold"
-                               Margin="8,0,0,0"
-                               VerticalAlignment="Center" />
+                               MinWidth="40"
+                               TextAlignment="Right"
+                               Margin="6,0,0,0"
+                               VerticalAlignment="Bottom" />
                   </Grid>
                   <ProgressBar Style="{StaticResource MinimalProgressBarStyle}"
                                Height="3"
@@ -240,7 +242,7 @@
                                 Margin="0,0,7,0" />
                 <StackPanel Grid.Column="1"
                             VerticalAlignment="Center"
-                            MinWidth="96">
+                            MinWidth="104">
                   <Grid Margin="0,0,0,3">
                     <Grid.ColumnDefinitions>
                       <ColumnDefinition Width="*" />
@@ -253,7 +255,7 @@
                                FontSize="12"
                                MaxWidth="115"
                                TextTrimming="CharacterEllipsis"
-                               VerticalAlignment="Center" />
+                               VerticalAlignment="Bottom" />
                     <Border Grid.Column="1"
                             Style="{StaticResource GpuTempBadgeBorderStyle}"
                             Padding="4,0"
@@ -267,8 +269,10 @@
                                Foreground="{StaticResource PrimaryTextBrush}"
                                FontSize="12.5"
                                FontWeight="SemiBold"
+                               MinWidth="40"
+                               TextAlignment="Right"
                                Margin="6,0,0,0"
-                               VerticalAlignment="Center" />
+                               VerticalAlignment="Bottom" />
                   </Grid>
                   <ProgressBar Style="{StaticResource MinimalProgressBarStyle}"
                                Height="3"
@@ -292,7 +296,7 @@
                                 Margin="0,0,7,0" />
                 <StackPanel Grid.Column="1"
                             VerticalAlignment="Center"
-                            MinWidth="74">
+                            MinWidth="82">
                   <Grid Margin="0,0,0,3">
                     <Grid.ColumnDefinitions>
                       <ColumnDefinition Width="*" />
@@ -302,14 +306,16 @@
                                Text="RAM"
                                Foreground="{StaticResource PrimaryTextBrush}"
                                FontSize="12"
-                               VerticalAlignment="Center" />
+                               VerticalAlignment="Bottom" />
                     <TextBlock Grid.Column="1"
                                Text="{Binding RamUsageText}"
                                Foreground="{StaticResource PrimaryTextBrush}"
                                FontSize="12.5"
                                FontWeight="SemiBold"
-                               Margin="8,0,0,0"
-                               VerticalAlignment="Center" />
+                               MinWidth="40"
+                               TextAlignment="Right"
+                               Margin="6,0,0,0"
+                               VerticalAlignment="Bottom" />
                   </Grid>
                   <ProgressBar Style="{StaticResource MinimalProgressBarStyle}"
                                Height="3"
@@ -640,6 +646,7 @@
                 <Button Grid.Column="0"
                         Style="{StaticResource CompactActionButtonStyle}"
                         Content="Check for updates"
+                        IsEnabled="{Binding CanCheckForUpdates}"
                         Click="CheckUpdateButton_Click" />
                 <TextBlock Grid.Column="1"
                            Text="{Binding ManualCheckStatusText}"

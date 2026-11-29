@@ -49,14 +49,24 @@ public sealed class UpdateService
       "https://api.github.com/repos/Danushka-Madushan/HardwareMonitor/releases/latest";
 
   private static readonly HttpClient SharedHttpClient = CreateHttpClient();
+  private readonly HttpClient _httpClient;
 
   public Version CurrentVersion { get; }
   public string RuntimeRid { get; }
   public bool IsSelfContained { get; }
   public string TargetAssetName { get; }
 
-  public UpdateService()
+  public UpdateService() : this(SharedHttpClient)
   {
+  }
+
+  internal UpdateService(HttpMessageHandler handler) : this(CreateHttpClient(handler))
+  {
+  }
+
+  private UpdateService(HttpClient httpClient)
+  {
+    _httpClient = httpClient;
     CurrentVersion = GetCurrentVersion();
     RuntimeRid = GetRuntimeRid(RuntimeInformation.ProcessArchitecture);
     IsSelfContained = DetectSelfContained();
@@ -76,7 +86,7 @@ public sealed class UpdateService
       timeoutCts.CancelAfter(TimeSpan.FromSeconds(8));
 
       using var request = new HttpRequestMessage(HttpMethod.Get, LatestReleaseApiUrl);
-      using HttpResponseMessage response = await SharedHttpClient
+      using HttpResponseMessage response = await _httpClient
           .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
           .ConfigureAwait(false);
 
@@ -88,7 +98,7 @@ public sealed class UpdateService
             $"GitHub returned {(int)response.StatusCode}");
       }
 
-      string json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+      string json = await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
       return ParseLatestReleaseJson(json, CurrentVersion, TargetAssetName);
     }
     catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -117,7 +127,7 @@ public sealed class UpdateService
     try
     {
       using var request = new HttpRequestMessage(HttpMethod.Get, release.DownloadUrl);
-      using HttpResponseMessage response = await SharedHttpClient
+      using HttpResponseMessage response = await _httpClient
           .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
           .ConfigureAwait(false);
 
@@ -171,8 +181,7 @@ public sealed class UpdateService
   {
     string stagingRoot = Path.GetDirectoryName(extractedDir) ?? extractedDir;
     string targetDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-    string exePath = Environment.ProcessPath ?? Path.Combine(targetDir, "HardwareMonitor.exe");
-    string exeName = Path.GetFileName(exePath);
+    const string exeName = "HardwareMonitor.exe";
 
     string scriptPath = Path.Combine(stagingRoot, "apply-update.ps1");
     string scriptContent = BuildUpdaterScript(
@@ -188,9 +197,8 @@ public sealed class UpdateService
     {
       FileName = "powershell.exe",
       Arguments = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\"",
-      UseShellExecute = true,
-      CreateNoWindow = true,
-      WindowStyle = ProcessWindowStyle.Hidden
+      UseShellExecute = false,
+      CreateNoWindow = true
     };
 
     Process.Start(startInfo);
@@ -459,12 +467,12 @@ public sealed class UpdateService
     }
   }
 
-  private static HttpClient CreateHttpClient()
+  private static HttpClient CreateHttpClient(HttpMessageHandler? handler = null)
   {
-    var client = new HttpClient
-    {
-      Timeout = TimeSpan.FromMinutes(10)
-    };
+    var client = handler is null
+        ? new HttpClient()
+        : new HttpClient(handler, disposeHandler: false);
+    client.Timeout = TimeSpan.FromMinutes(10);
     client.DefaultRequestHeaders.UserAgent.ParseAdd("HardwareMonitor/1.2");
     client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
     return client;

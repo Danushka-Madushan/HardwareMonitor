@@ -25,11 +25,12 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
   private const double BytesPerGb = BytesPerMb * 1024.0;
 
   private readonly CancellationTokenSource _cts = new();
-  private readonly UpdateService _updateService = new();
+  private readonly UpdateService _updateService;
   private readonly string? _settingsFilePath;
   private CancellationTokenSource? _downloadCts;
   private Task? _pollingTask;
   private ReleaseAssetInfo? _pendingRelease;
+  private int _disposed;
 
   private double _cpuUsagePercent;
   private string _cpuUsageText = "--";
@@ -51,13 +52,18 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
   private bool _isPinned = true;
   private bool _isCompactMode;
 
-  public MainViewModel() : this(null)
+  public MainViewModel() : this(null, null)
   {
   }
 
-  internal MainViewModel(string? settingsFilePath)
+  internal MainViewModel(string? settingsFilePath) : this(settingsFilePath, null)
+  {
+  }
+
+  internal MainViewModel(string? settingsFilePath, UpdateService? updateService)
   {
     _settingsFilePath = settingsFilePath;
+    _updateService = updateService ?? new UpdateService();
     _isCompactMode = AppSettingsService.Load(_settingsFilePath).IsCompactMode;
   }
 
@@ -248,7 +254,10 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private set
     {
       if (SetField(ref _isDownloadingUpdate, value))
+      {
         OnPropertyChanged(nameof(IsUpdateConfirmationVisible));
+        OnPropertyChanged(nameof(CanCheckForUpdates));
+      }
     }
   }
 
@@ -257,8 +266,14 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
   public bool IsCheckingUpdates
   {
     get => _isCheckingUpdates;
-    private set => SetField(ref _isCheckingUpdates, value);
+    private set
+    {
+      if (SetField(ref _isCheckingUpdates, value))
+        OnPropertyChanged(nameof(CanCheckForUpdates));
+    }
   }
+
+  public bool CanCheckForUpdates => !IsCheckingUpdates && !IsDownloadingUpdate;
 
   public double DownloadProgressPercent
   {
@@ -313,21 +328,31 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
   public void CancelDownload()
   {
-    _downloadCts?.Cancel();
+    if (Volatile.Read(ref _disposed) != 0)
+      return;
+
+    try
+    {
+      _downloadCts?.Cancel();
+    }
+    catch (ObjectDisposedException)
+    {
+      // Download already cleaned up.
+    }
   }
 
   public void Start(Dispatcher dispatcher)
   {
-    if (_pollingTask is not null)
+    if (_pollingTask is not null || !TryGetLifetimeToken(out CancellationToken ct))
       return;
 
-    _pollingTask = Task.Run(() => PollLoopAsync(dispatcher, _cts.Token));
-    _ = RunSilentStartupUpdateCheckAsync(dispatcher, _cts.Token);
+    _pollingTask = Task.Run(() => PollLoopAsync(dispatcher, ct));
+    _ = RunSilentStartupUpdateCheckAsync(dispatcher, ct);
   }
 
   public async Task CheckForUpdatesManualAsync(Dispatcher dispatcher)
   {
-    if (IsCheckingUpdates || IsDownloadingUpdate)
+    if (IsCheckingUpdates || IsDownloadingUpdate || !TryGetLifetimeToken(out CancellationToken ct))
       return;
 
     IsCheckingUpdates = true;
@@ -335,11 +360,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     try
     {
-      UpdateCheckResult result = await _updateService.CheckForUpdateAsync(_cts.Token).ConfigureAwait(false);
-      await dispatcher.InvokeAsync(
-          () => ApplyUpdateCheckResult(result, isSilent: false),
-          DispatcherPriority.Normal,
-          _cts.Token);
+      UpdateCheckResult result = await _updateService.CheckForUpdateAsync(ct).ConfigureAwait(false);
+      await TryInvokeOnDispatcherAsync(dispatcher, () => ApplyUpdateCheckResult(result, isSilent: false));
     }
     catch (OperationCanceledException)
     {
@@ -347,28 +369,23 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     }
     catch
     {
-      await dispatcher.InvokeAsync(
-          () => ManualCheckStatusText = "Unable to check for updates.",
-          DispatcherPriority.Normal);
+      await TryInvokeOnDispatcherAsync(dispatcher, () => ManualCheckStatusText = "Unable to check for updates.");
     }
     finally
     {
-      if (!_cts.IsCancellationRequested)
-      {
-        await dispatcher.InvokeAsync(() => IsCheckingUpdates = false, DispatcherPriority.Normal);
-      }
+      await TryInvokeOnDispatcherAsync(dispatcher, () => IsCheckingUpdates = false);
     }
   }
 
   public async Task ConfirmAndInstallUpdateAsync(Dispatcher dispatcher)
   {
     ReleaseAssetInfo? release = _pendingRelease;
-    if (release is null || IsDownloadingUpdate)
+    if (release is null || IsDownloadingUpdate || !TryGetLifetimeToken(out CancellationToken lifetimeCt))
       return;
 
-    _downloadCts?.Dispose();
-    _downloadCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
-    CancellationToken ct = _downloadCts.Token;
+    CancellationTokenSource downloadCts = CancellationTokenSource.CreateLinkedTokenSource(lifetimeCt);
+    Interlocked.Exchange(ref _downloadCts, downloadCts)?.Dispose();
+    CancellationToken ct = downloadCts.Token;
 
     IsDownloadingUpdate = true;
     IsUpdateBannerVisible = true;
@@ -377,8 +394,14 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     var progress = new Progress<UpdateDownloadProgress>(p =>
     {
+      if (ct.IsCancellationRequested || dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
+        return;
+
       dispatcher.BeginInvoke(() =>
       {
+        if (ct.IsCancellationRequested)
+          return;
+
         DownloadProgressPercent = p.Percent;
         DownloadProgressText = p.TotalBytes.HasValue && p.TotalBytes.Value > 0
             ? $"Downloading {p.Percent:F0}% ({FormatMemory((ulong)p.BytesReceived)} / {FormatMemory((ulong)p.TotalBytes.Value)})"
@@ -392,33 +415,78 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
           .DownloadAndExtractUpdateAsync(release, progress, ct)
           .ConfigureAwait(false);
 
-      await dispatcher.InvokeAsync(() =>
+      await TryInvokeOnDispatcherAsync(dispatcher, () =>
       {
+        if (ct.IsCancellationRequested)
+          return;
+
         DownloadProgressPercent = 100.0;
         DownloadProgressText = "Applying update & restarting...";
         _updateService.LaunchUpdaterAndExit(extractedDir);
-      }, DispatcherPriority.Normal, ct);
+      });
     }
     catch (OperationCanceledException)
     {
-      await dispatcher.InvokeAsync(() =>
+      await TryInvokeOnDispatcherAsync(dispatcher, () =>
       {
         IsDownloadingUpdate = false;
         DownloadProgressPercent = 0;
         DownloadProgressText = string.Empty;
         UpdatePromptText = $"Update {release.TagName} available";
-      }, DispatcherPriority.Normal);
+      });
     }
     catch
     {
-      await dispatcher.InvokeAsync(() =>
+      await TryInvokeOnDispatcherAsync(dispatcher, () =>
       {
         IsDownloadingUpdate = false;
         DownloadProgressPercent = 0;
         DownloadProgressText = string.Empty;
         UpdatePromptText = $"Download failed for {release.TagName}";
         ManualCheckStatusText = "Download failed. Try again.";
-      }, DispatcherPriority.Normal);
+      });
+    }
+  }
+
+  private bool TryGetLifetimeToken(out CancellationToken token)
+  {
+    if (Volatile.Read(ref _disposed) != 0)
+    {
+      token = CancellationToken.None;
+      return false;
+    }
+
+    try
+    {
+      token = _cts.Token;
+      return !token.IsCancellationRequested;
+    }
+    catch (ObjectDisposedException)
+    {
+      token = CancellationToken.None;
+      return false;
+    }
+  }
+
+  /// <summary>
+  /// Marshals a UI state update onto <paramref name="dispatcher"/> while ignoring shutdown races.
+  /// </summary>
+  private async Task TryInvokeOnDispatcherAsync(Dispatcher dispatcher, Action action)
+  {
+    if (dispatcher.HasShutdownStarted
+        || dispatcher.HasShutdownFinished
+        || !TryGetLifetimeToken(out CancellationToken ct))
+    {
+      return;
+    }
+
+    try
+    {
+      await dispatcher.InvokeAsync(action, DispatcherPriority.Normal, ct);
+    }
+    catch (OperationCanceledException)
+    {
+      // Window closing or dispatcher shutting down.
     }
   }
 
@@ -721,8 +789,12 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
   public void Dispose()
   {
-    _downloadCts?.Cancel();
-    _downloadCts?.Dispose();
+    if (Interlocked.Exchange(ref _disposed, 1) != 0)
+      return;
+
+    CancellationTokenSource? downloadCts = Interlocked.Exchange(ref _downloadCts, null);
+    downloadCts?.Cancel();
+    downloadCts?.Dispose();
     _cts.Cancel();
     _cts.Dispose();
   }

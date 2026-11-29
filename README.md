@@ -15,7 +15,9 @@
 
 <br />
 
-<img src="docs/screenshot.png" alt="HardwareMonitor widget screenshot" width="320" />
+<img src="docs/normal.png" alt="HardwareMonitor Normal Mode widget displaying CPU, GPU temperature badge and VRAM, and RAM metrics" width="324" />
+<br /><br />
+<img src="docs/compact.png" alt="HardwareMonitor Compact Mode single-row bar displaying CPU, GPU temperature and load, and RAM usage" width="480" />
 
 </div>
 
@@ -161,8 +163,9 @@ Each monitor reads directly from Windows, and a background timer samples all thr
 | `CpuMonitor` | Task Manager CPU utility %, peak thread bottleneck %, live clock | `pdh.dll` (`\Processor Information(_Total)\% Processor Utility` & `% Processor Performance`), `ntdll.dll` (`NtQuerySystemInformation`), `kernel32.dll` (`GetLogicalProcessorInformationEx`), `powrprof.dll` (`CallNtPowerInformation`) |
 | `GpuMonitor` | Primary gaming GPU 3D/Compute load, temperature (°C), dedicated & shared VRAM | `dxgi.dll` (`IDXGIFactory6::EnumAdapterByGpuPreference`), `gdi32.dll` (`D3DKMTQueryAdapterInfo`), optional runtime `nvapi64.dll` / `nvapi.dll` (`NvApiGpuTelemetry`), LUID-filtered `pdh.dll` (`\GPU Engine`, `\GPU Adapter Memory`) |
 | `RamMonitor` | Physical RAM used/total, available RAM, cache & commit charge | `kernel32.dll` (`GlobalMemoryStatusEx`, `K32GetPerformanceInfo`) |
+| `AppSettingsService` | Saves Normal / Compact view mode across launches and self-updates | `System.Text.Json` in `%LocalAppData%\HardwareMonitor\settings.json` |
 | `UpdateService` | Silent & manual GitHub Releases check, SHA-256 verification & self-swap | `HttpClient`, `System.Text.Json`, `ZipFile`, detached PowerShell updater |
-| `MainViewModel` | Resilient 1-second sampling, expandable drawer & update state | `PeriodicTimer`, WPF `Dispatcher`, `INotifyPropertyChanged` |
+| `MainViewModel` | Resilient 1-second sampling, Compact/Normal toggle, drawer & update state | `PeriodicTimer`, WPF `Dispatcher`, `INotifyPropertyChanged` |
 
 ### Project structure
 
@@ -172,15 +175,18 @@ HardwareMonitor/
 │   └── release.yml                  # Build and release workflow (6 packages)
 ├── docs/
 │   ├── app.js                       # GitHub Releases version & size hydration
+│   ├── compact.png                  # Compact Mode horizontal bar preview
 │   ├── icon.svg                     # Project logo
 │   ├── index.html                   # GitHub Pages landing & download site
-│   ├── screenshot.png               # Application preview
+│   ├── normal.png                   # Normal Mode widget preview
 │   └── styles.css                   # Flat dark theme matching widget colors
 ├── HardwareMonitor.Tests/
+│   ├── AppSettingsAndCompactModeTests.cs # Mode persistence & compact GPU name tests
 │   ├── MonitorLogicTests.cs         # CPU/GPU/RAM parsing, selection & formatting tests
 │   ├── NvApiTests.cs                # NVAPI layout, thermal tier & fallback tests
 │   └── UpdateServiceTests.cs        # Versioning, JSON parsing & SHA-256 update tests
 ├── Services/
+│   ├── AppSettingsService.cs        # Persistent display mode JSON settings reader/writer
 │   ├── CpuMonitor.cs                # CPU utility, peak thread, and boost clock monitor
 │   ├── GpuMonitor.cs                # Primary GPU selection, load, temp, and VRAM monitor
 │   ├── HardwareSnapshots.cs         # Immutable snapshot records
@@ -192,8 +198,8 @@ HardwareMonitor/
 │   └── MainViewModel.cs             # Polling loop, drawer/update state, bindable properties
 ├── App.xaml                         # Theme brushes, button styles, ProgressBar template
 ├── App.xaml.cs
-├── MainWindow.xaml                  # Widget layout, tooltips, About drawer, and icons
-├── MainWindow.xaml.cs               # Drag, menu/update actions, pin, minimize, close
+├── MainWindow.xaml                  # Normal & Compact layouts, tooltips, drawer, icons
+├── MainWindow.xaml.cs               # Drag, view sizing/clamping, update actions, controls
 ├── HardwareMonitor.csproj           # .NET 10 WPF project configuration
 ├── app.manifest                     # Administrator elevation and PerMonitorV2 DPI awareness
 ├── icon.ico                         # Application and taskbar icon

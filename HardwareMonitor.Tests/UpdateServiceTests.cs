@@ -1,7 +1,10 @@
 using System.IO;
 using System.IO.Compression;
+using System.Net;
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Windows.Threading;
 using HardwareMonitor.Services;
 using HardwareMonitor.ViewModels;
 using Xunit;
@@ -156,6 +159,7 @@ public sealed class UpdateServiceTests
   {
     using var vm = new MainViewModel();
 
+    Assert.True(vm.CanCheckForUpdates);
     Assert.False(vm.IsDrawerOpen);
     vm.ToggleDropdownMenu();
     Assert.True(vm.IsMenuOpen);
@@ -199,5 +203,119 @@ public sealed class UpdateServiceTests
     vm.DismissUpdateBanner();
     Assert.False(vm.IsUpdateBannerVisible);
     Assert.True(vm.HasPendingUpdate);
+  }
+
+  [Fact]
+  public async Task CheckForUpdateAsync_PreCanceledToken_ThrowsOperationCanceledException()
+  {
+    var service = new UpdateService();
+    using var cts = new CancellationTokenSource();
+    cts.Cancel();
+
+    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.CheckForUpdateAsync(cts.Token));
+  }
+
+  [Fact]
+  public Task CheckForUpdatesManualAsync_DuringInFlightCheck_DisablesCanCheckForUpdatesAndRestoresOnCompletion()
+  {
+    return RunWithDispatcherAsync(async dispatcher =>
+    {
+      var startedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+      var releaseTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+      using var handler = new StubHttpMessageHandler(async (_, ct) =>
+      {
+        startedTcs.TrySetResult();
+        await releaseTcs.Task.WaitAsync(ct);
+        return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+      });
+
+      using var vm = new MainViewModel(null, new UpdateService(handler));
+      var changedProperties = new List<string?>();
+      vm.PropertyChanged += (_, e) => changedProperties.Add(e.PropertyName);
+
+      Assert.True(vm.CanCheckForUpdates);
+
+      Task checkTask = vm.CheckForUpdatesManualAsync(dispatcher);
+      await startedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+      Assert.True(vm.IsCheckingUpdates);
+      Assert.False(vm.CanCheckForUpdates);
+
+      releaseTcs.SetResult();
+      await checkTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+      Assert.False(vm.IsCheckingUpdates);
+      Assert.True(vm.CanCheckForUpdates);
+      Assert.Equal("Unable to check for updates.", vm.ManualCheckStatusText);
+      Assert.Contains(nameof(MainViewModel.IsCheckingUpdates), changedProperties);
+      Assert.Contains(nameof(MainViewModel.CanCheckForUpdates), changedProperties);
+    });
+  }
+
+  [Fact]
+  public Task CheckForUpdatesManualAsync_DisposedMidFlight_AndDoubleDispose_DoNotThrow()
+  {
+    return RunWithDispatcherAsync(async dispatcher =>
+    {
+      var startedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+      using var handler = new StubHttpMessageHandler(async (_, ct) =>
+      {
+        startedTcs.TrySetResult();
+        await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+        return new HttpResponseMessage(HttpStatusCode.OK);
+      });
+
+      using var vm = new MainViewModel(null, new UpdateService(handler));
+
+      Task checkTask = vm.CheckForUpdatesManualAsync(dispatcher);
+      await startedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+      Assert.False(vm.CanCheckForUpdates);
+
+      // Simulate window shutdown interrupting an active update check and double Dispose calls.
+      vm.Dispose();
+      vm.Dispose();
+
+      await checkTask.WaitAsync(TimeSpan.FromSeconds(5));
+    });
+  }
+
+  private static async Task RunWithDispatcherAsync(Func<Dispatcher, Task> body)
+  {
+    var ready = new ManualResetEventSlim();
+    Dispatcher? dispatcher = null;
+    var thread = new Thread(() =>
+    {
+      dispatcher = Dispatcher.CurrentDispatcher;
+      ready.Set();
+      Dispatcher.Run();
+    })
+    {
+      IsBackground = true
+    };
+    thread.SetApartmentState(ApartmentState.STA);
+    thread.Start();
+    ready.Wait();
+
+    try
+    {
+      await body(dispatcher!);
+    }
+    finally
+    {
+      dispatcher!.InvokeShutdown();
+      thread.Join(TimeSpan.FromSeconds(5));
+      ready.Dispose();
+    }
+  }
+
+  private sealed class StubHttpMessageHandler(
+      Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler)
+      : HttpMessageHandler
+  {
+    protected override Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request,
+        CancellationToken cancellationToken)
+        => handler(request, cancellationToken);
   }
 }

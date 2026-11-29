@@ -114,12 +114,26 @@ public partial class MainWindow : Window
 
   private async void CheckUpdateButton_Click(object sender, RoutedEventArgs e)
   {
-    await _viewModel.CheckForUpdatesManualAsync(Dispatcher);
+    try
+    {
+      await _viewModel.CheckForUpdatesManualAsync(Dispatcher);
+    }
+    catch (OperationCanceledException)
+    {
+      // Window closed during check.
+    }
   }
 
   private async void ConfirmUpdateButton_Click(object sender, RoutedEventArgs e)
   {
-    await _viewModel.ConfirmAndInstallUpdateAsync(Dispatcher);
+    try
+    {
+      await _viewModel.ConfirmAndInstallUpdateAsync(Dispatcher);
+    }
+    catch (OperationCanceledException)
+    {
+      // Window closed during update download.
+    }
   }
 
   private void DismissUpdateButton_Click(object sender, RoutedEventArgs e)

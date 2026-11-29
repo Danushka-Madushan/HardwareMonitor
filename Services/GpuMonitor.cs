@@ -52,7 +52,11 @@ public sealed class GpuMonitor : IDisposable
 
     if (_adapter is null || !_pdh.IsOpen || !_pdh.Collect())
     {
-      HandleEmptyOrFailedTick();
+      if (nvUsage.HasValue)
+        _consecutiveEmptyOrFailedTicks = 0;
+      else
+        HandleEmptyOrFailedTick();
+
       return new GpuSnapshot(
           _adapter?.Name,
           _adapter?.IsIntegrated ?? false,
