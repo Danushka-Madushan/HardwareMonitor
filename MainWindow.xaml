@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="System Performance"
         Icon="pack://application:,,,/icon.ico"
-        Width="308"
+        Width="340"
         SizeToContent="Height"
         WindowStyle="None"
         AllowsTransparency="True"
@@ -121,13 +121,18 @@
         <!-- Body -->
         <StackPanel Margin="14,13,16,15">
           <!-- CPU Section -->
-          <Grid Margin="0,0,0,14">
+          <Grid Margin="0,0,0,14"
+                ToolTip="{Binding CpuTooltipText}">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="Auto" />
               <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
 
-            <Viewbox Grid.Column="0"
+            <Viewbox Grid.Row="0" Grid.Column="0"
                      Width="24"
                      Height="24"
                      HorizontalAlignment="Center"
@@ -147,7 +152,7 @@
               </Canvas>
             </Viewbox>
 
-            <StackPanel Grid.Column="1">
+            <StackPanel Grid.Row="0" Grid.Column="1">
               <Grid Margin="0,0,0,6">
                 <TextBlock Text="CPU USAGE"
                            Foreground="{StaticResource PrimaryTextBrush}"
@@ -164,10 +169,17 @@
               <ProgressBar Style="{StaticResource MinimalProgressBarStyle}"
                            Value="{Binding CpuUsagePercent, Mode=OneWay}" />
             </StackPanel>
+
+            <TextBlock Grid.Row="1" Grid.Column="1"
+                       Text="{Binding CpuDetailText}"
+                       Foreground="{StaticResource SecondaryTextBrush}"
+                       FontSize="12"
+                       Margin="0,5,0,0" />
           </Grid>
 
           <!-- GPU Section -->
-          <Grid Margin="0,0,0,14">
+          <Grid Margin="0,0,0,14"
+                ToolTip="{Binding GpuTooltipText}">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="Auto" />
               <ColumnDefinition Width="*" />
@@ -215,12 +227,20 @@
 
             <StackPanel Grid.Row="0" Grid.Column="1">
               <Grid Margin="0,0,0,6">
-                <TextBlock Text="GPU USAGE"
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0"
+                           Text="{Binding GpuHeaderText}"
                            Foreground="{StaticResource PrimaryTextBrush}"
                            FontSize="13"
                            FontWeight="Normal"
+                           TextTrimming="CharacterEllipsis"
+                           Margin="0,0,8,0"
                            VerticalAlignment="Bottom" />
-                <TextBlock Text="{Binding GpuUsageText}"
+                <TextBlock Grid.Column="1"
+                           Text="{Binding GpuUsageText}"
                            Foreground="{StaticResource PrimaryTextBrush}"
                            FontSize="14"
                            FontWeight="SemiBold"
@@ -239,7 +259,7 @@
           </Grid>
 
           <!-- RAM Section -->
-          <Grid>
+          <Grid ToolTip="{Binding RamTooltipText}">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="Auto" />
               <ColumnDefinition Width="*" />

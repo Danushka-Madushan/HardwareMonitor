@@ -41,9 +41,9 @@ It is built entirely on .NET 10 WPF and native Windows APIs, with no third-party
 
 | Metric | What you see |
 | --- | --- |
-| **CPU** | System-wide processor utilization (%) |
-| **GPU** | Combined utilization across GPU engines (%) and dedicated VRAM used / total |
-| **RAM** | Physical memory utilization (%) and used / total |
+| **CPU** | Windows Task Manager-aligned processor utility (%), hottest single-thread bottleneck saturation (%), and live effective boost clock (GHz) |
+| **GPU** | Primary high-performance GPU 3D/Compute/VR utilization (%), dedicated VRAM used / total, and shared GPU memory usage |
+| **RAM** | Physical memory utilization (%), used / total, and Windows commit charge (%) |
 
 ## Download
 
@@ -91,7 +91,7 @@ The application manifest requests administrator privileges, which triggers the s
 GPU readings come from Windows' built-in GPU performance counters. These need a recent graphics driver that supports them, so make sure your GPU driver is up to date. If the problem persists, please [open an issue](https://github.com/Danushka-Madushan/HardwareMonitor/issues) with your GPU model and Windows version.
 
 **Does it support multiple GPUs?**
-GPU utilization is aggregated across physical GPU engines, and VRAM is read from the system's graphics adapters.
+On systems with both an integrated GPU and a discrete GPU, HardwareMonitor strictly selects and tracks the primary high-performance discrete GPU by adapter LUID (falling back to the integrated GPU if no discrete GPU is present), preventing cross-GPU VRAM summing or media-decode interference.
 
 **Do I need to install anything?**
 No. The Standalone edition runs on its own. Only the Lightweight edition needs the .NET 10 Desktop Runtime.
@@ -155,31 +155,36 @@ Each monitor reads directly from Windows, and a background timer samples all thr
 
 | Component | Responsibility | Native / .NET mechanism |
 | --- | --- | --- |
-| `CpuMonitor` | CPU utilization | `kernel32.dll` (`GetSystemTimes`) |
-| `GpuMonitor` | GPU engine usage and dedicated VRAM used / total | `pdh.dll` for usage counters (`\GPU Engine(*)\Utilization Percentage`, `\GPU Adapter Memory(*)\Dedicated Usage`) and `dxgi.dll` for total VRAM (`CreateDXGIFactory1`, `EnumAdapters1`, `GetDesc1`) |
-| `RamMonitor` | Physical RAM used and total | `kernel32.dll` (`GlobalMemoryStatusEx`) |
-| `MainViewModel` | 1-second sampling and UI binding | `PeriodicTimer`, WPF `Dispatcher`, `INotifyPropertyChanged` |
+| `CpuMonitor` | Task Manager CPU utility %, peak thread bottleneck %, live clock | `pdh.dll` (`\Processor Information(_Total)\% Processor Utility` & `% Processor Performance`), `ntdll.dll` (`NtQuerySystemInformation`), `kernel32.dll` (`GetLogicalProcessorInformationEx`), `powrprof.dll` (`CallNtPowerInformation`) |
+| `GpuMonitor` | Primary gaming GPU 3D/Compute load, dedicated & shared VRAM | `dxgi.dll` (`IDXGIFactory6::EnumAdapterByGpuPreference`), `gdi32.dll` (`D3DKMTQueryAdapterInfo`), LUID-filtered `pdh.dll` (`\GPU Engine`, `\GPU Adapter Memory`) |
+| `RamMonitor` | Physical RAM used/total, available RAM, cache & commit charge | `kernel32.dll` (`GlobalMemoryStatusEx`, `K32GetPerformanceInfo`) |
+| `MainViewModel` | Resilient 1-second sampling and UI binding | `PeriodicTimer`, WPF `Dispatcher`, `INotifyPropertyChanged` |
 
 ### Project structure
 
 ```text
 HardwareMonitor/
 ├── .github/workflows/
-│   └── release.yml          # Build and release workflow (6 packages)
+│   └── release.yml                  # Build and release workflow (6 packages)
 ├── docs/
-│   ├── icon.svg             # Project logo
-│   └── screenshot.png       # Application preview
+│   ├── icon.svg                     # Project logo
+│   └── screenshot.png               # Application preview
+├── HardwareMonitor.Tests/           # Unit tests for monitor calculations and parsing
 ├── Services/
-│   └── SystemMonitors.cs    # CpuMonitor, GpuMonitor, RamMonitor
+│   ├── CpuMonitor.cs                # CPU utility, peak thread, and boost clock monitor
+│   ├── GpuMonitor.cs                # Primary GPU selection, 3D/Compute load, VRAM monitor
+│   ├── HardwareSnapshots.cs         # Immutable snapshot records
+│   ├── PdhQuerySession.cs           # Reusable PDH query and unmanaged buffer helper
+│   └── RamMonitor.cs                # Physical RAM and commit charge monitor
 ├── ViewModels/
-│   └── MainViewModel.cs     # Polling loop, formatting, bindable properties
-├── App.xaml                 # Theme brushes, button styles, ProgressBar template
+│   └── MainViewModel.cs             # Polling loop, formatting, bindable properties
+├── App.xaml                         # Theme brushes, button styles, ProgressBar template
 ├── App.xaml.cs
-├── MainWindow.xaml          # Widget layout and vector icons
-├── MainWindow.xaml.cs       # Drag, pin, minimize, and close handlers
-├── HardwareMonitor.csproj   # .NET 10 WPF project configuration
-├── app.manifest             # Administrator elevation and PerMonitorV2 DPI awareness
-├── icon.ico                 # Application and taskbar icon
+├── MainWindow.xaml                  # Widget layout, tooltips, and vector icons
+├── MainWindow.xaml.cs               # Drag, pin, minimize, and close handlers
+├── HardwareMonitor.csproj           # .NET 10 WPF project configuration
+├── app.manifest                     # Administrator elevation and PerMonitorV2 DPI awareness
+├── icon.ico                         # Application and taskbar icon
 └── README.md
 ```
 

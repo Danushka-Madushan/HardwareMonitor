@@ -8,10 +8,12 @@
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>icon.ico</ApplicationIcon>
+    <DefaultItemExcludes>$(DefaultItemExcludes);HardwareMonitor.Tests\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
     <Resource Include="icon.ico" />
+    <InternalsVisibleTo Include="HardwareMonitor.Tests" />
   </ItemGroup>
 
 </Project>
