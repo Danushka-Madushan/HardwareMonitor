@@ -255,39 +255,15 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     if (string.IsNullOrWhiteSpace(adapterName))
       return "GPU USAGE";
 
-    string cleaned = adapterName.Trim();
-    string[] prefixes =
-    [
-      "NVIDIA GeForce ",
-      "NVIDIA ",
-      "AMD Radeon(TM) ",
-      "AMD Radeon ",
-      "AMD ",
-      "Intel(R) Arc(TM) ",
-      "Intel(R) ",
-      "Intel "
-    ];
-
-    foreach (string prefix in prefixes)
-    {
-      if (cleaned.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-      {
-        string remainder = cleaned[prefix.Length..].Trim();
-        // Preserve "Arc " when stripping "Intel(R) Arc(TM) "
-        if (prefix.Contains("Arc", StringComparison.OrdinalIgnoreCase))
-          remainder = $"Arc {remainder}";
-
-        cleaned = remainder;
-        break;
-      }
-    }
-
-    cleaned = cleaned
+    string cleaned = adapterName
         .Replace("(TM)", string.Empty, StringComparison.OrdinalIgnoreCase)
         .Replace("(R)", string.Empty, StringComparison.OrdinalIgnoreCase)
         .Trim();
 
-    return string.IsNullOrWhiteSpace(cleaned) ? "GPU USAGE" : $"GPU - {cleaned}";
+    while (cleaned.Contains("  ", StringComparison.Ordinal))
+      cleaned = cleaned.Replace("  ", " ", StringComparison.Ordinal);
+
+    return string.IsNullOrWhiteSpace(cleaned) ? "GPU USAGE" : cleaned;
   }
 
   internal static string FormatPercent(double? value)

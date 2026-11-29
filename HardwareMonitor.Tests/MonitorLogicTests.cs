@@ -181,11 +181,12 @@ public sealed class MonitorLogicTests(ITestOutputHelper output)
   }
 
   [Theory]
-  [InlineData("NVIDIA GeForce RTX 4070 SUPER", "GPU · RTX 4070 SUPER")]
-  [InlineData("AMD Radeon RX 7800 XT", "GPU · RX 7800 XT")]
-  [InlineData("Intel(R) Arc(TM) A770 Graphics", "GPU · Arc A770 Graphics")]
+  [InlineData("NVIDIA GeForce GTX 660", "NVIDIA GeForce GTX 660")]
+  [InlineData("NVIDIA GeForce RTX 4070 SUPER", "NVIDIA GeForce RTX 4070 SUPER")]
+  [InlineData("AMD Radeon(TM) RX 7800 XT", "AMD Radeon RX 7800 XT")]
+  [InlineData("Intel(R) Arc(TM) A770 Graphics", "Intel Arc A770 Graphics")]
   [InlineData(null, "GPU USAGE")]
-  public void ViewModelFormatGpuHeaderName_ShortensCleanly(string? raw, string expected)
+  public void ViewModelFormatGpuHeaderName_PreservesBrandAndCleansTrademarks(string? raw, string expected)
   {
     Assert.Equal(expected, MainViewModel.FormatGpuHeaderName(raw));
   }
