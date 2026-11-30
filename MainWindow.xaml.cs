@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     DataContext = _viewModel;
     ApplyWindowModeSizing(clampToScreen: false);
     _viewModel.PropertyChanged += ViewModel_PropertyChanged;
+    StateChanged += (_, _) => _viewModel.SetPollingPaused(WindowState == WindowState.Minimized);
     Loaded += (_, _) =>
     {
       ClampToWorkArea();

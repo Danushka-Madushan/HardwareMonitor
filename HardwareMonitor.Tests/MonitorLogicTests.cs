@@ -237,4 +237,51 @@ public sealed class MonitorLogicTests(ITestOutputHelper output)
     if (gpu.UsagePercent.HasValue)
       Assert.InRange(gpu.UsagePercent.Value, 0.0, 100.0);
   }
+
+  [Fact]
+  public void CpuMonitor_PrimeAndConsecutiveReads_ProduceValidTelemetryWithoutRealloc()
+  {
+    using var cpuMonitor = new CpuMonitor();
+    Thread.Sleep(150);
+    CpuSnapshot first = cpuMonitor.Read();
+
+    cpuMonitor.Prime();
+    Thread.Sleep(150);
+    CpuSnapshot second = cpuMonitor.Read();
+
+    Assert.InRange(first.UsagePercent, 0.0, 100.0);
+    Assert.InRange(second.UsagePercent, 0.0, 100.0);
+    Assert.InRange(second.PeakThreadPercent, 0.0, 100.0);
+  }
+
+  [Fact]
+  public void ViewModel_PauseFlagAndRepeatedIdenticalGpuSnapshots_WorkCleanly()
+  {
+    using var vm = new MainViewModel();
+
+    Assert.False(vm.IsPollingPaused);
+    vm.SetPollingPaused(true);
+    Assert.True(vm.IsPollingPaused);
+    vm.SetPollingPaused(false);
+    Assert.False(vm.IsPollingPaused);
+
+    var snap = new GpuSnapshot(
+        "NVIDIA(R) GeForce GTX 660",
+        IsIntegrated: false,
+        UsagePercent: 12.5,
+        TemperatureCelsius: 55,
+        DedicatedUsedBytes: 256UL * 1024 * 1024,
+        DedicatedTotalBytes: 2048UL * 1024 * 1024,
+        SharedUsedBytes: 32UL * 1024 * 1024,
+        SharedTotalBytes: 8192UL * 1024 * 1024);
+
+    vm.ApplyGpu(snap);
+    int notifications = 0;
+    vm.PropertyChanged += (_, _) => notifications++;
+
+    vm.ApplyGpu(snap with { }); // Identical value equality should emit zero PropertyChanged events.
+    Assert.Equal(0, notifications);
+    Assert.Equal("NVIDIA GeForce GTX 660", vm.GpuHeaderText);
+    Assert.Equal("GTX 660", vm.GpuCompactNameText);
+  }
 }

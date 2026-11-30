@@ -14,6 +14,8 @@ internal sealed class PdhQuerySession : IDisposable
   private const uint PdhCstatusValidData = 0x00000000;
   private const uint PdhCstatusNewData = 0x00000001;
 
+  private static readonly int CounterItemStructSize = Marshal.SizeOf<PDH_FMT_COUNTERVALUE_ITEM>();
+
   private IntPtr _query;
   private IntPtr _arrayBuffer;
   private uint _arrayBufferCapacity;
@@ -69,26 +71,121 @@ internal sealed class PdhQuerySession : IDisposable
     return true;
   }
 
-  public bool ReadArray(IntPtr counter, uint format, Action<string, PDH_FMT_COUNTERVALUE> visitor)
+  public bool ReadArray(
+      IntPtr counter,
+      uint format,
+      Action<string, PDH_FMT_COUNTERVALUE> visitor,
+      bool skipNonPositiveDoubleNames = false)
   {
+    if (!TryPopulateArrayBuffer(counter, format, out uint itemCount))
+      return false;
+
+    bool anyValidSample = false;
+    for (int i = 0; i < itemCount; i++)
+    {
+      IntPtr itemPtr = IntPtr.Add(_arrayBuffer, i * CounterItemStructSize);
+      var item = Marshal.PtrToStructure<PDH_FMT_COUNTERVALUE_ITEM>(itemPtr);
+
+      if (!IsValidStatus(item.FmtValue.CStatus))
+        continue;
+
+      anyValidSample = true;
+
+      if (skipNonPositiveDoubleNames &&
+          format == PdhFmtDouble &&
+          (!double.IsFinite(item.FmtValue.doubleValue) || item.FmtValue.doubleValue <= 0))
+      {
+        continue;
+      }
+
+      string name = Marshal.PtrToStringUni(item.szName) ?? string.Empty;
+      visitor(name, item.FmtValue);
+    }
+
+    return anyValidSample;
+  }
+
+  public bool TrySumLargeArray(IntPtr counter, out ulong total)
+  {
+    total = 0;
+    if (!TryPopulateArrayBuffer(counter, PdhFmtLarge, out uint itemCount))
+      return false;
+
+    bool hasSample = false;
+    for (int i = 0; i < itemCount; i++)
+    {
+      IntPtr itemPtr = IntPtr.Add(_arrayBuffer, i * CounterItemStructSize);
+      var item = Marshal.PtrToStructure<PDH_FMT_COUNTERVALUE_ITEM>(itemPtr);
+
+      if (!IsValidStatus(item.FmtValue.CStatus))
+        continue;
+
+      hasSample = true;
+      if (item.FmtValue.largeValue > 0)
+        total += (ulong)item.FmtValue.largeValue;
+    }
+
+    return hasSample;
+  }
+
+  private bool TryPopulateArrayBuffer(IntPtr counter, uint format, out uint itemCount)
+  {
+    itemCount = 0;
     if (counter == IntPtr.Zero)
       return false;
 
-    uint requiredSize = 0;
-    uint status = PdhGetFormattedCounterArrayW(
-        counter,
-        format,
-        ref requiredSize,
-        out uint itemCount,
-        IntPtr.Zero);
+    uint status;
+    uint bufferSize;
 
-    if (status != PdhMoreData || requiredSize == 0 || itemCount == 0)
+    // Fast path: reuse existing buffer with one PDH call instead of probing size=0 every tick.
+    if (_arrayBuffer != IntPtr.Zero && _arrayBufferCapacity > 0)
+    {
+      bufferSize = _arrayBufferCapacity;
+      status = PdhGetFormattedCounterArrayW(
+          counter,
+          format,
+          ref bufferSize,
+          out itemCount,
+          _arrayBuffer);
+
+      if (status == ErrorSuccess)
+        return itemCount > 0;
+
+      if (status != PdhMoreData)
+        return false;
+    }
+    else
+    {
+      bufferSize = 0;
+      status = PdhGetFormattedCounterArrayW(
+          counter,
+          format,
+          ref bufferSize,
+          out itemCount,
+          IntPtr.Zero);
+
+      if (status != PdhMoreData || bufferSize == 0 || itemCount == 0)
+        return false;
+    }
+
+    if (bufferSize <= _arrayBufferCapacity)
+    {
+      bufferSize = 0;
+      status = PdhGetFormattedCounterArrayW(
+          counter,
+          format,
+          ref bufferSize,
+          out itemCount,
+          IntPtr.Zero);
+
+      if (status != PdhMoreData || bufferSize == 0 || itemCount == 0)
+        return false;
+    }
+
+    if (!EnsureBufferCapacity(bufferSize))
       return false;
 
-    if (!EnsureBufferCapacity(requiredSize))
-      return false;
-
-    uint bufferSize = _arrayBufferCapacity;
+    bufferSize = _arrayBufferCapacity;
     status = PdhGetFormattedCounterArrayW(
         counter,
         format,
@@ -110,23 +207,7 @@ internal sealed class PdhQuerySession : IDisposable
           _arrayBuffer);
     }
 
-    if (status != ErrorSuccess || itemCount == 0)
-      return false;
-
-    int itemSize = Marshal.SizeOf<PDH_FMT_COUNTERVALUE_ITEM>();
-    for (int i = 0; i < itemCount; i++)
-    {
-      IntPtr itemPtr = IntPtr.Add(_arrayBuffer, i * itemSize);
-      var item = Marshal.PtrToStructure<PDH_FMT_COUNTERVALUE_ITEM>(itemPtr);
-
-      if (!IsValidStatus(item.FmtValue.CStatus))
-        continue;
-
-      string name = Marshal.PtrToStringUni(item.szName) ?? string.Empty;
-      visitor(name, item.FmtValue);
-    }
-
-    return true;
+    return status == ErrorSuccess && itemCount > 0;
   }
 
   private bool EnsureBufferCapacity(uint requiredBytes)

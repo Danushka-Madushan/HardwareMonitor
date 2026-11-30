@@ -11,6 +11,9 @@
         ResizeMode="NoResize"
         WindowStartupLocation="CenterScreen"
         Topmost="{Binding IsPinned, Mode=TwoWay}"
+        ShowActivated="False"
+        SnapsToDevicePixels="True"
+        UseLayoutRounding="True"
         FontFamily="Segoe UI">
   <Window.Resources>
     <Style x:Key="IconFillStyle" TargetType="Path">
@@ -119,18 +122,24 @@
   </Window.Resources>
 
   <Grid Margin="8">
+    <!-- Static cached backdrop & shadow so 1s text/bar updates do not re-blur the entire card -->
     <Border Background="{StaticResource CardBackgroundBrush}"
-            BorderBrush="{StaticResource CardBorderBrush}"
-            BorderThickness="1"
             CornerRadius="4"
-            MouseLeftButtonDown="Card_MouseLeftButtonDown">
+            IsHitTestVisible="False"
+            CacheMode="BitmapCache">
       <Border.Effect>
         <DropShadowEffect BlurRadius="14"
                           ShadowDepth="2"
                           Opacity="0.42"
                           Color="#000000" />
       </Border.Effect>
+    </Border>
 
+    <Border Background="#01000000"
+            BorderBrush="{StaticResource CardBorderBrush}"
+            BorderThickness="1"
+            CornerRadius="4"
+            MouseLeftButtonDown="Card_MouseLeftButtonDown">
       <StackPanel>
         <!-- Title Bar (Normal) / Single-Row Bar (Compact) -->
         <Border BorderBrush="{StaticResource DividerBrush}">

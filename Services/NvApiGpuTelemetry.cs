@@ -24,6 +24,9 @@ internal sealed class NvApiGpuTelemetry : IDisposable
   private const uint NvApiThermalTargetAll = 15;
   private const int NvApiThermalTargetGpu = 1;
 
+  private static readonly uint ThermalSettingsVersion = MakeStructVersion<NV_GPU_THERMAL_SETTINGS>(2);
+  private static readonly uint PstatesInfoVersion = MakeStructVersion<NV_GPU_DYNAMIC_PSTATES_INFO_EX>(1);
+
   private IntPtr _moduleHandle;
   private IntPtr _gpuHandle;
   private NvApiUnloadDelegate? _unload;
@@ -124,20 +127,20 @@ internal sealed class NvApiGpuTelemetry : IDisposable
     {
       var thermal = new NV_GPU_THERMAL_SETTINGS
       {
-        version = MakeStructVersion<NV_GPU_THERMAL_SETTINGS>(2),
-        sensor = new NV_GPU_THERMAL_SENSOR[NvApiMaxThermalSensors]
+        version = ThermalSettingsVersion
       };
 
       if (_getThermalSettings(_gpuHandle, NvApiThermalTargetAll, ref thermal) == NvApiOk &&
-          thermal.count > 0 &&
-          thermal.sensor is not null)
+          thermal.count > 0)
       {
-        int sensorCount = (int)Math.Min(thermal.count, (uint)thermal.sensor.Length);
+        ReadOnlySpan<NV_GPU_THERMAL_SENSOR> sensors =
+            MemoryMarshal.CreateReadOnlySpan(ref thermal.sensor0, NvApiMaxThermalSensors);
+        int sensorCount = (int)Math.Min(thermal.count, (uint)sensors.Length);
         int? selectedTemp = null;
 
         for (int i = 0; i < sensorCount; i++)
         {
-          NV_GPU_THERMAL_SENSOR sensor = thermal.sensor[i];
+          NV_GPU_THERMAL_SENSOR sensor = sensors[i];
           if (sensor.currentTemp <= -40 || sensor.currentTemp >= 150)
             continue;
 
@@ -162,15 +165,13 @@ internal sealed class NvApiGpuTelemetry : IDisposable
     {
       var pstates = new NV_GPU_DYNAMIC_PSTATES_INFO_EX
       {
-        version = MakeStructVersion<NV_GPU_DYNAMIC_PSTATES_INFO_EX>(1),
-        utilization = new NV_GPU_UTILIZATION_DATA[NvApiMaxUtilizationDomains]
+        version = PstatesInfoVersion
       };
 
       if (_getDynamicPstates(_gpuHandle, ref pstates) == NvApiOk &&
-          pstates.utilization is { Length: > 0 } &&
-          (pstates.utilization[0].flags & 1u) != 0)
+          (pstates.util0.flags & 1u) != 0)
       {
-        coreUsagePercent = Math.Clamp(pstates.utilization[0].percentage, 0.0, 100.0);
+        coreUsagePercent = Math.Clamp(pstates.util0.percentage, 0.0, 100.0);
         anySuccess = true;
       }
     }
@@ -280,8 +281,9 @@ internal sealed class NvApiGpuTelemetry : IDisposable
   {
     public uint version;
     public uint count;
-    [MarshalAs(UnmanagedType.ByValArray, SizeConst = NvApiMaxThermalSensors)]
-    public NV_GPU_THERMAL_SENSOR[] sensor;
+    public NV_GPU_THERMAL_SENSOR sensor0;
+    public NV_GPU_THERMAL_SENSOR sensor1;
+    public NV_GPU_THERMAL_SENSOR sensor2;
   }
 
   [StructLayout(LayoutKind.Sequential)]
@@ -296,8 +298,14 @@ internal sealed class NvApiGpuTelemetry : IDisposable
   {
     public uint version;
     public uint flags;
-    [MarshalAs(UnmanagedType.ByValArray, SizeConst = NvApiMaxUtilizationDomains)]
-    public NV_GPU_UTILIZATION_DATA[] utilization;
+    public NV_GPU_UTILIZATION_DATA util0;
+    public NV_GPU_UTILIZATION_DATA util1;
+    public NV_GPU_UTILIZATION_DATA util2;
+    public NV_GPU_UTILIZATION_DATA util3;
+    public NV_GPU_UTILIZATION_DATA util4;
+    public NV_GPU_UTILIZATION_DATA util5;
+    public NV_GPU_UTILIZATION_DATA util6;
+    public NV_GPU_UTILIZATION_DATA util7;
   }
 
   [UnmanagedFunctionPointer(CallingConvention.Cdecl)]

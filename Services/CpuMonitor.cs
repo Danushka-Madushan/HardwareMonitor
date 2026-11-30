@@ -16,6 +16,8 @@ public sealed class CpuMonitor : IDisposable
   private const int RelationProcessorCore = 0;
   private const int PowerProcessorInformation = 11;
 
+  private static readonly int NtPerfInfoSize = Marshal.SizeOf<SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION>();
+
   private readonly PdhQuerySession _pdh = new();
   private readonly IntPtr _utilityCounter;
   private readonly IntPtr _performanceCounter;
@@ -27,7 +29,9 @@ public sealed class CpuMonitor : IDisposable
 
   private IntPtr _ntBuffer;
   private int _ntBufferBytes;
-  private CpuThreadTimes[] _previousThreads = Array.Empty<CpuThreadTimes>();
+  private CpuThreadTimes[] _previousThreads;
+  private CpuThreadTimes[] _currentThreads;
+  private int _previousThreadCount;
   private CpuThreadTimes _previousSystemTimes;
   private bool _hasPreviousSystemTimes;
   private bool _disposed;
@@ -56,14 +60,36 @@ public sealed class CpuMonitor : IDisposable
     }
 
     int groupThreads = Math.Max(1, Environment.ProcessorCount);
-    _ntBufferBytes = groupThreads * Marshal.SizeOf<SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION>();
+    _ntBufferBytes = groupThreads * NtPerfInfoSize;
     _ntBuffer = Marshal.AllocHGlobal(_ntBufferBytes);
+    _previousThreads = new CpuThreadTimes[groupThreads];
+    _currentThreads = new CpuThreadTimes[groupThreads];
 
-    if (TryReadNtThreads(out CpuThreadTimes[]? initialThreads))
+    PrimeBaseline();
+  }
+
+  /// <summary>
+  /// Captures fresh counter baselines (used at startup and when resuming from minimized state).
+  /// </summary>
+  public void Prime()
+  {
+    ObjectDisposedException.ThrowIf(_disposed, this);
+
+    if (_pdh.IsOpen &&
+        (_utilityCounter != IntPtr.Zero ||
+         _performanceCounter != IntPtr.Zero ||
+         _perThreadUtilityCounter != IntPtr.Zero))
     {
-      _previousThreads = initialThreads;
+      _ = _pdh.Collect();
     }
-    else if (TryGetSystemTimesSnapshot(out CpuThreadTimes initialSystem))
+
+    PrimeBaseline();
+  }
+
+  private void PrimeBaseline()
+  {
+    _previousThreadCount = TryReadNtThreadsInto(ref _previousThreads);
+    if (_previousThreadCount == 0 && TryGetSystemTimesSnapshot(out CpuThreadTimes initialSystem))
     {
       _previousSystemTimes = initialSystem;
       _hasPreviousSystemTimes = true;
@@ -77,13 +103,18 @@ public sealed class CpuMonitor : IDisposable
     double fallbackAvgPercent = 0;
     double peakThreadPercent = 0;
 
-    if (TryReadNtThreads(out CpuThreadTimes[]? currentThreads))
+    int currentCount = TryReadNtThreadsInto(ref _currentThreads);
+    if (currentCount > 0)
     {
-      if (_previousThreads.Length == currentThreads.Length && currentThreads.Length > 0)
+      if (_previousThreadCount == currentCount)
       {
-        (fallbackAvgPercent, peakThreadPercent) = ComputeThreadStats(_previousThreads, currentThreads);
+        (fallbackAvgPercent, peakThreadPercent) = ComputeThreadStats(
+            _previousThreads.AsSpan(0, _previousThreadCount),
+            _currentThreads.AsSpan(0, currentCount));
       }
-      _previousThreads = currentThreads;
+
+      (_previousThreads, _currentThreads) = (_currentThreads, _previousThreads);
+      _previousThreadCount = currentCount;
     }
     else if (TryGetSystemTimesSnapshot(out CpuThreadTimes currentSystem))
     {
@@ -154,11 +185,10 @@ public sealed class CpuMonitor : IDisposable
     return maxPercent;
   }
 
-  private bool TryReadNtThreads(out CpuThreadTimes[] threads)
+  private int TryReadNtThreadsInto(ref CpuThreadTimes[] target)
   {
-    threads = Array.Empty<CpuThreadTimes>();
     if (_ntBuffer == IntPtr.Zero)
-      return false;
+      return 0;
 
     int status = NtQuerySystemInformation(
         SystemProcessorPerformanceInformationClass,
@@ -167,22 +197,25 @@ public sealed class CpuMonitor : IDisposable
         out int returnLength);
 
     if (status != 0 || returnLength <= 0)
-      return false;
+      return 0;
 
-    int itemSize = Marshal.SizeOf<SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION>();
-    int count = returnLength / itemSize;
+    int count = returnLength / NtPerfInfoSize;
     if (count <= 0)
-      return false;
+      return 0;
 
-    threads = new CpuThreadTimes[count];
+    if (count > target.Length)
+      target = new CpuThreadTimes[count];
+
     for (int i = 0; i < count; i++)
     {
-      var info = Marshal.PtrToStructure<SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION>(
-          IntPtr.Add(_ntBuffer, i * itemSize));
-      threads[i] = new CpuThreadTimes(info.IdleTime, info.KernelTime, info.UserTime);
+      int offset = i * NtPerfInfoSize;
+      target[i] = new CpuThreadTimes(
+          Marshal.ReadInt64(_ntBuffer, offset),
+          Marshal.ReadInt64(_ntBuffer, offset + 8),
+          Marshal.ReadInt64(_ntBuffer, offset + 16));
     }
 
-    return true;
+    return count;
   }
 
   internal static (double AveragePercent, double PeakThreadPercent) ComputeThreadStats(

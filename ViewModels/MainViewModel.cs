@@ -27,9 +27,23 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
   private readonly CancellationTokenSource _cts = new();
   private readonly UpdateService _updateService;
   private readonly string? _settingsFilePath;
+  private readonly object _pauseLock = new();
   private CancellationTokenSource? _downloadCts;
   private Task? _pollingTask;
   private ReleaseAssetInfo? _pendingRelease;
+  private TaskCompletionSource? _resumeTcs;
+  private volatile bool _isPollingPaused;
+  private long _wasPausedSinceLastSample;
+  private CpuSnapshot? _lastCpuSnapshot;
+  private GpuSnapshot? _lastGpuSnapshot;
+  private RamSnapshot? _lastRamSnapshot;
+  private string? _lastRawGpuName;
+  private bool _hasCachedGpuName;
+  private bool _cachedGpuIsIntegrated;
+  private string _cachedGpuHeader = "GPU USAGE";
+  private string _cachedGpuCompactName = "GPU";
+  private string _cachedGpuAdapterLabel = "Unknown GPU";
+  private string _cachedVramPair = "-- / --";
   private int _disposed;
 
   private double _cpuUsagePercent;
@@ -341,6 +355,45 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     }
   }
 
+  internal bool IsPollingPaused => _isPollingPaused;
+
+  public void SetPollingPaused(bool paused)
+  {
+    lock (_pauseLock)
+    {
+      if (_isPollingPaused == paused)
+        return;
+
+      _isPollingPaused = paused;
+      if (paused)
+      {
+        Volatile.Write(ref _wasPausedSinceLastSample, 1);
+        _resumeTcs ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+      }
+      else
+      {
+        TaskCompletionSource? tcs = _resumeTcs;
+        _resumeTcs = null;
+        tcs?.TrySetResult();
+      }
+    }
+  }
+
+  private Task WaitWhilePausedAsync(CancellationToken ct)
+  {
+    TaskCompletionSource? tcs;
+    lock (_pauseLock)
+    {
+      if (!_isPollingPaused)
+        return Task.CompletedTask;
+
+      _resumeTcs ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+      tcs = _resumeTcs;
+    }
+
+    return tcs.Task.WaitAsync(ct);
+  }
+
   public void Start(Dispatcher dispatcher)
   {
     if (_pollingTask is not null || !TryGetLifetimeToken(out CancellationToken ct))
@@ -546,22 +599,36 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
       var initialRam = RamMonitor.Read();
       await dispatcher.InvokeAsync(
           () => ApplyRam(initialRam),
-          DispatcherPriority.Normal,
+          DispatcherPriority.Background,
           ct);
 
       // Brief prime interval so CPU/GPU appear almost immediately on launch.
       await Task.Delay(TimeSpan.FromMilliseconds(250), ct).ConfigureAwait(false);
+      await WaitIfPausedAndPrimeAsync(cpuMonitor, ct).ConfigureAwait(false);
       await SampleAndApplyAsync(cpuMonitor, gpuMonitor, dispatcher, ct).ConfigureAwait(false);
 
       using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
       while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
       {
+        await WaitIfPausedAndPrimeAsync(cpuMonitor, ct).ConfigureAwait(false);
         await SampleAndApplyAsync(cpuMonitor, gpuMonitor, dispatcher, ct).ConfigureAwait(false);
       }
     }
     catch (OperationCanceledException)
     {
       // Expected on window close.
+    }
+  }
+
+  private async Task WaitIfPausedAndPrimeAsync(CpuMonitor cpuMonitor, CancellationToken ct)
+  {
+    if (_isPollingPaused)
+      await WaitWhilePausedAsync(ct).ConfigureAwait(false);
+
+    if (Interlocked.Exchange(ref _wasPausedSinceLastSample, 0) != 0)
+    {
+      cpuMonitor.Prime();
+      await Task.Delay(TimeSpan.FromMilliseconds(250), ct).ConfigureAwait(false);
     }
   }
 
@@ -591,7 +658,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     await dispatcher.InvokeAsync(
         () => ApplySnapshot(snapshot),
-        DispatcherPriority.Normal,
+        DispatcherPriority.Background,
         ct);
   }
 
@@ -604,12 +671,21 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
   private void ApplyCpu(CpuSnapshot cpu)
   {
+    if (Equals(cpu, _lastCpuSnapshot))
+      return;
+
     CpuUsagePercent = Math.Clamp(cpu.UsagePercent, 0.0, 100.0);
     CpuUsageText = $"{CpuUsagePercent:F1}%";
 
-    CpuDetailText = cpu.EffectiveClockGhz.HasValue
-        ? $"Peak Thread: {cpu.PeakThreadPercent:F1}% · {cpu.EffectiveClockGhz.Value:F2} GHz"
-        : $"Peak Thread: {cpu.PeakThreadPercent:F1}%";
+    bool detailUnchanged = _lastCpuSnapshot is not null &&
+        cpu.PeakThreadPercent.Equals(_lastCpuSnapshot.PeakThreadPercent) &&
+        Nullable.Equals(cpu.EffectiveClockGhz, _lastCpuSnapshot.EffectiveClockGhz);
+    if (!detailUnchanged)
+    {
+      CpuDetailText = cpu.EffectiveClockGhz.HasValue
+          ? $"Peak Thread: {cpu.PeakThreadPercent:F1}% · {cpu.EffectiveClockGhz.Value:F2} GHz"
+          : $"Peak Thread: {cpu.PeakThreadPercent:F1}%";
+    }
 
     string clockPart = cpu.EffectiveClockGhz.HasValue
         ? $" | Clock: {cpu.EffectiveClockGhz.Value:F2} GHz"
@@ -617,12 +693,34 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     string hybridPart = cpu.HasHybridCores ? " (Hybrid P+E)" : string.Empty;
     CpuTooltipText =
         $"Utility: {CpuUsagePercent:F1}% | Peak Thread: {cpu.PeakThreadPercent:F1}%{clockPart} | Cores: {cpu.PhysicalCores}C / {cpu.LogicalProcessors}T{hybridPart}";
+
+    _lastCpuSnapshot = cpu;
   }
 
   internal void ApplyGpu(GpuSnapshot gpu)
   {
-    GpuHeaderText = FormatGpuHeaderName(gpu.AdapterName);
-    GpuCompactNameText = FormatCompactGpuName(gpu.AdapterName);
+    if (Equals(gpu, _lastGpuSnapshot))
+      return;
+
+    bool adapterChanged = !_hasCachedGpuName || !string.Equals(gpu.AdapterName, _lastRawGpuName, StringComparison.Ordinal);
+    if (adapterChanged)
+    {
+      _lastRawGpuName = gpu.AdapterName;
+      _hasCachedGpuName = true;
+      _cachedGpuHeader = FormatGpuHeaderName(gpu.AdapterName);
+      _cachedGpuCompactName = FormatCompactGpuName(gpu.AdapterName);
+    }
+
+    if (adapterChanged || gpu.IsIntegrated != _cachedGpuIsIntegrated)
+    {
+      _cachedGpuIsIntegrated = gpu.IsIntegrated;
+      _cachedGpuAdapterLabel = string.IsNullOrWhiteSpace(gpu.AdapterName)
+          ? "Unknown GPU"
+          : gpu.IsIntegrated ? $"{gpu.AdapterName} (iGPU)" : gpu.AdapterName;
+    }
+
+    GpuHeaderText = _cachedGpuHeader;
+    GpuCompactNameText = _cachedGpuCompactName;
     GpuUsagePercent = gpu.UsagePercent.HasValue
         ? Math.Clamp(gpu.UsagePercent.Value, 0.0, 100.0)
         : 0.0;
@@ -636,33 +734,47 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         ? ClassifyGpuTemperature(gpu.TemperatureCelsius.Value)
         : GpuTemperatureLevel.Normal;
 
-    string vramPair = FormatCompactMemoryPair(gpu.DedicatedUsedBytes, gpu.DedicatedTotalBytes);
-    if (gpu.IsIntegrated && gpu.SharedUsedBytes.HasValue)
+    bool vramPairChanged = _lastGpuSnapshot is null ||
+        gpu.DedicatedUsedBytes != _lastGpuSnapshot.DedicatedUsedBytes ||
+        gpu.DedicatedTotalBytes != _lastGpuSnapshot.DedicatedTotalBytes;
+    if (vramPairChanged)
+      _cachedVramPair = FormatCompactMemoryPair(gpu.DedicatedUsedBytes, gpu.DedicatedTotalBytes);
+
+    bool memoryDetailChanged = _lastGpuSnapshot is null ||
+        vramPairChanged ||
+        gpu.IsIntegrated != _lastGpuSnapshot.IsIntegrated ||
+        gpu.SharedUsedBytes != _lastGpuSnapshot.SharedUsedBytes;
+    if (memoryDetailChanged)
     {
-      GpuMemoryDetailText = $"Shared: {FormatMemory(gpu.SharedUsedBytes)} · VRAM: {vramPair}";
-    }
-    else if (gpu.SharedUsedBytes.HasValue)
-    {
-      GpuMemoryDetailText = $"VRAM: {vramPair} · Shared: {FormatMemory(gpu.SharedUsedBytes)}";
-    }
-    else
-    {
-      GpuMemoryDetailText = $"VRAM: {vramPair}";
+      if (gpu.IsIntegrated && gpu.SharedUsedBytes.HasValue)
+      {
+        GpuMemoryDetailText = $"Shared: {FormatMemory(gpu.SharedUsedBytes)} · VRAM: {_cachedVramPair}";
+      }
+      else if (gpu.SharedUsedBytes.HasValue)
+      {
+        GpuMemoryDetailText = $"VRAM: {_cachedVramPair} · Shared: {FormatMemory(gpu.SharedUsedBytes)}";
+      }
+      else
+      {
+        GpuMemoryDetailText = $"VRAM: {_cachedVramPair}";
+      }
     }
 
-    string adapterLabel = string.IsNullOrWhiteSpace(gpu.AdapterName)
-        ? "Unknown GPU"
-        : gpu.IsIntegrated ? $"{gpu.AdapterName} (iGPU)" : gpu.AdapterName;
     string sharedFull = FormatCompactMemoryPair(gpu.SharedUsedBytes, gpu.SharedTotalBytes);
     string tempPart = gpu.TemperatureCelsius.HasValue
         ? $" | Temp: {gpu.TemperatureCelsius.Value}°C"
         : string.Empty;
     GpuTooltipText =
-        $"{adapterLabel}\n3D/Compute: {GpuUsageText}{tempPart} | Dedicated: {vramPair} | Shared: {sharedFull}";
+        $"{_cachedGpuAdapterLabel}\n3D/Compute: {GpuUsageText}{tempPart} | Dedicated: {_cachedVramPair} | Shared: {sharedFull}";
+
+    _lastGpuSnapshot = gpu;
   }
 
   private void ApplyRam(RamSnapshot ram)
   {
+    if (Equals(ram, _lastRamSnapshot))
+      return;
+
     RamUsagePercent = Math.Clamp(ram.UsagePercent, 0.0, 100.0);
     RamUsageText = $"{RamUsagePercent:F1}%";
     RamDetailText =
@@ -673,6 +785,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         : string.Empty;
     RamTooltipText =
         $"In Use: {FormatMemory(ram.UsedBytes)} / {FormatMemory(ram.TotalBytes)} | Available: {FormatMemory(ram.AvailableBytes)}{cacheText} | Commit: {FormatCompactMemoryPair(ram.CommitUsedBytes, ram.CommitLimitBytes)} ({ram.CommitPercent:F1}%)";
+
+    _lastRamSnapshot = ram;
   }
 
   internal static string FormatGpuHeaderName(string? adapterName)

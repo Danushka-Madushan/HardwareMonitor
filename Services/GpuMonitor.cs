@@ -32,6 +32,7 @@ public sealed class GpuMonitor : IDisposable
   private IntPtr _engineCounter;
   private IntPtr _dedicatedCounter;
   private IntPtr _sharedCounter;
+  private bool _engineCounterAdded;
   private int _consecutiveEmptyOrFailedTicks;
   private DateTime _lastInitUtc = DateTime.MinValue;
   private bool _disposed;
@@ -49,6 +50,9 @@ public sealed class GpuMonitor : IDisposable
     int? temperatureCelsius = null;
     if (_nvApi is not null)
       _ = _nvApi.TryRead(out nvUsage, out temperatureCelsius);
+
+    if (!nvUsage.HasValue && !_engineCounterAdded && _adapter is not null && _pdh.IsOpen)
+      EnsureEngineCounterAdded(FormatLuidToken(_adapter.LuidHighPart, _adapter.LuidLowPart));
 
     if (_adapter is null || !_pdh.IsOpen || !_pdh.Collect())
     {
@@ -109,19 +113,31 @@ public sealed class GpuMonitor : IDisposable
     _engineCounter = IntPtr.Zero;
     _dedicatedCounter = IntPtr.Zero;
     _sharedCounter = IntPtr.Zero;
+    _engineCounterAdded = false;
 
     _adapter = DiscoverPrimaryAdapter();
     if (_adapter is null)
       return;
 
+    bool skipEngineCounter = false;
     if (_adapter.VendorId == NvidiaVendorId)
+    {
       _nvApi = NvApiGpuTelemetry.TryCreate(_adapter.Name);
+      if (_nvApi is not null &&
+          _nvApi.TryRead(out double? primeUsage, out _) &&
+          primeUsage.HasValue)
+      {
+        skipEngineCounter = true;
+      }
+    }
 
     if (!_pdh.Open())
       return;
 
     string luidToken = FormatLuidToken(_adapter.LuidHighPart, _adapter.LuidLowPart);
-    _engineCounter = _pdh.TryAddEnglishCounter($@"\GPU Engine(*{luidToken}*)\Utilization Percentage");
+    if (!skipEngineCounter)
+      EnsureEngineCounterAdded(luidToken);
+
     _dedicatedCounter = _pdh.TryAddEnglishCounter($@"\GPU Adapter Memory({luidToken}*)\Dedicated Usage");
     _sharedCounter = _pdh.TryAddEnglishCounter($@"\GPU Adapter Memory({luidToken}*)\Shared Usage");
 
@@ -134,24 +150,37 @@ public sealed class GpuMonitor : IDisposable
     }
   }
 
+  private void EnsureEngineCounterAdded(string luidToken)
+  {
+    if (_engineCounterAdded || !_pdh.IsOpen)
+      return;
+
+    _engineCounterAdded = true;
+    _engineCounter = _pdh.TryAddEnglishCounter($@"\GPU Engine(*{luidToken}*)\Utilization Percentage");
+  }
+
   private double? ReadGamingEngineUsage()
   {
     if (_engineCounter == IntPtr.Zero)
       return null;
 
     _engineSampleScratch.Clear();
-    _pdh.ReadArray(_engineCounter, PdhQuerySession.PdhFmtDouble, (name, value) =>
-    {
-      _engineSampleScratch.Add((name, value.doubleValue));
-    });
+    bool hasAnySample = _pdh.ReadArray(
+        _engineCounter,
+        PdhQuerySession.PdhFmtDouble,
+        (name, value) => _engineSampleScratch.Add((name, value.doubleValue)),
+        skipNonPositiveDoubleNames: true);
+
+    if (!hasAnySample)
+      return null;
 
     if (_engineSampleScratch.Count == 0)
-      return null;
+      return 0.0;
 
     return AggregateGamingEngineUsage(
         _engineSampleScratch,
         _primaryEngineGroups,
-        _fallbackEngineGroups);
+        _fallbackEngineGroups) ?? 0.0;
   }
 
   private ulong? ReadMemorySum(IntPtr counter)
@@ -159,17 +188,7 @@ public sealed class GpuMonitor : IDisposable
     if (counter == IntPtr.Zero)
       return null;
 
-    ulong total = 0;
-    bool hasSample = false;
-
-    _pdh.ReadArray(counter, PdhQuerySession.PdhFmtLarge, (_, value) =>
-    {
-      hasSample = true;
-      if (value.largeValue > 0)
-        total += (ulong)value.largeValue;
-    });
-
-    return hasSample ? total : null;
+    return _pdh.TrySumLargeArray(counter, out ulong total) ? total : null;
   }
 
   internal static string FormatLuidToken(int highPart, uint lowPart)

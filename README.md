@@ -67,9 +67,7 @@ Get the latest build from the [Releases](https://github.com/Danushka-Madushan/Ha
 
 1. Download the `.zip` for your PC from the table above.
 2. Extract it to any folder.
-3. Run `HardwareMonitor.exe` and approve the Windows permission (UAC) prompt.
-
-> **Note:** HardwareMonitor requests administrator privileges at launch, so Windows will show a UAC prompt each time you start it.
+3. Run `HardwareMonitor.exe` (runs cleanly under standard user privileges with no UAC prompt).
 
 ### Requirements
 
@@ -84,13 +82,13 @@ Get the latest build from the [Releases](https://github.com/Danushka-Madushan/Ha
 | **Switch Compact / Normal view** | Click the dropdown chevron (`▾`) and choose **Compact Mode** / **Normal Mode** (remembered on next launch) |
 | **Menu & About / Updates** | Click the dropdown chevron (`▾`) next to the pin icon |
 | **Keep it on top** | Click the pin icon in the title bar |
-| **Minimize** | Click the minimize button in the title bar |
+| **Minimize** | Click the minimize button in the title bar (automatically pauses polling until restored) |
 | **Close** | Click the close button in the title bar |
 
 ## FAQ
 
-**Why does Windows ask for permission every time I launch it?**
-The application manifest requests administrator privileges, which triggers the standard UAC prompt on launch.
+**Does it require administrator privileges or affect game anti-cheat?**
+No. HardwareMonitor runs as a standard user (`asInvoker`) using read-only Windows performance APIs and optional vendor user-mode telemetry (`nvapi`), with no kernel drivers, DLL injection, or graphics hooks.
 
 **The GPU reading shows no data or stays at 0%. Why?**
 GPU readings come from Windows' built-in GPU performance counters. These need a recent graphics driver that supports them, so make sure your GPU driver is up to date. If the problem persists, please [open an issue](https://github.com/Danushka-Madushan/HardwareMonitor/issues) with your GPU model and Windows version.
@@ -201,7 +199,7 @@ HardwareMonitor/
 ├── MainWindow.xaml                  # Normal & Compact layouts, tooltips, drawer, icons
 ├── MainWindow.xaml.cs               # Drag, view sizing/clamping, update actions, controls
 ├── HardwareMonitor.csproj           # .NET 10 WPF project configuration
-├── app.manifest                     # Administrator elevation and PerMonitorV2 DPI awareness
+├── app.manifest                     # Standard-user (asInvoker) and PerMonitorV2 DPI awareness
 ├── icon.ico                         # Application and taskbar icon
 └── README.md
 ```
