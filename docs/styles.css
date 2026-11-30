@@ -483,6 +483,17 @@ h1 {
   text-wrap: pretty;
 }
 
+.callout-note a {
+  color: var(--ifm-color-primary-lightest);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.callout-note a:hover {
+  color: #ffffff;
+}
+
 /* Features Grid */
 .feature-grid {
   display: grid;
