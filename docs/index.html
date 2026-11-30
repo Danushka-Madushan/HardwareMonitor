@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <meta name="description" content="HardwareMonitor is a lightweight, dependency-free Windows 10 & 11 floating widget built for gamers to monitor accurate CPU, GPU, and RAM metrics.">
-  <title>HardwareMonitor - Lightweight Gaming Telemetry for Windows</title>
+  <meta name="description" content="HardwareMonitor is a tiny, always-on-top Windows 10 & 11 widget that shows live CPU, GPU, temperature, and RAM usage while you game.">
+  <title>HardwareMonitor - Simple CPU, GPU &amp; RAM Monitor for Windows</title>
   <link rel="icon" type="image/svg+xml" href="icon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -47,7 +47,7 @@
         </div>
 
         <p class="intro-summary">
-          Always-on-top Windows telemetry widget for live CPU, GPU temperature &amp; VRAM, and RAM usage.
+          Keep an eye on your CPU, GPU, temperature, and RAM with a clean, always-on-top Windows widget.
         </p>
 
         <div class="download-actions">
@@ -129,7 +129,7 @@
           </div>
         </div>
 
-        <p class="preview-caption">Switch modes anytime from the widget dropdown · preference persists automatically.</p>
+        <p class="preview-caption">Switch between Normal and Compact views anytime—your choice is saved automatically.</p>
       </div>
     </section>
 
@@ -137,7 +137,7 @@
     <section id="download" class="doc-section">
       <div class="section-head">
         <h2>Download</h2>
-        <p>Select your Windows architecture and package edition directly from GitHub Releases.</p>
+        <p>Pick the download for your PC. Most modern Windows PCs use Windows x64.</p>
       </div>
 
       <div class="table-wrap">
@@ -145,8 +145,8 @@
           <caption>Available Windows release packages</caption>
           <thead>
             <tr>
-              <th scope="col">Architecture</th>
-              <th scope="col">Best For</th>
+              <th scope="col">Windows Type</th>
+              <th scope="col">Which PC?</th>
               <th scope="col">Standalone (.zip)</th>
               <th scope="col">Lightweight (.zip)</th>
             </tr>
@@ -154,7 +154,7 @@
           <tbody>
             <tr>
               <td><strong>Windows x64</strong> <span class="tag-recommended">Recommended</span></td>
-              <td>64-bit Intel &amp; AMD gaming PCs</td>
+              <td>64-bit Intel &amp; AMD PCs</td>
               <td>
                 <a href="https://github.com/Danushka-Madushan/HardwareMonitor/releases/latest/download/HardwareMonitor-win-x64-self-contained.zip"
                    class="table-dl-link"
@@ -174,7 +174,7 @@
             </tr>
             <tr>
               <td><strong>Windows ARM64</strong></td>
-              <td>Snapdragon X &amp; Windows on ARM</td>
+              <td>Snapdragon X &amp; ARM laptops</td>
               <td>
                 <a href="https://github.com/Danushka-Madushan/HardwareMonitor/releases/latest/download/HardwareMonitor-win-arm64-self-contained.zip"
                    class="table-dl-link"
@@ -194,7 +194,7 @@
             </tr>
             <tr>
               <td><strong>Windows x86</strong></td>
-              <td>Legacy 32-bit Windows systems</td>
+              <td>Older 32-bit Windows PCs</td>
               <td>
                 <a href="https://github.com/Danushka-Madushan/HardwareMonitor/releases/latest/download/HardwareMonitor-win-x86-self-contained.zip"
                    class="table-dl-link"
@@ -223,11 +223,11 @@
             <path d="M12 16v-4" />
             <path d="M12 8h.01" />
           </svg>
-          <span>Note</span>
+          <span>Which edition should I pick?</span>
         </div>
         <p>
-          <strong>Standalone</strong> bundles the runtime into a single portable <code>HardwareMonitor.exe</code>.
-          <strong>Lightweight</strong> is smaller and requires the <code>.NET 10 Desktop Runtime</code>.
+          <strong>Standalone</strong> runs straight away as a single <code>HardwareMonitor.exe</code>—no setup or admin prompt needed.
+          <strong>Lightweight</strong> is a smaller download if you already have the .NET 10 Desktop Runtime installed.
         </p>
       </aside>
     </section>
@@ -236,7 +236,7 @@
     <section id="features" class="doc-section">
       <div class="section-head">
         <h2>Features</h2>
-        <p>Accurate, low-overhead Windows telemetry engineered specifically for gaming workloads.</p>
+        <p>Clear, lightweight PC stats designed to stay out of your way while you game or work.</p>
       </div>
 
       <div class="feature-grid">
@@ -250,11 +250,11 @@
               <path d="M20 15h2" /><path d="M20 9h2" />
               <path d="M9 2v2" /><path d="M9 20v2" />
             </svg>
-            <h3>CPU Utility &amp; Peak Thread</h3>
+            <h3>CPU Usage &amp; Speed</h3>
           </div>
           <p>
-            Matches Windows Task Manager frequency-scaled utility while exposing single-thread
-            bottlenecks via <code>NtQuerySystemInformation</code> and live boost clocks.
+            Shows overall processor usage, your busiest core, and live clock speed—matching what you
+            see in Windows Task Manager.
           </p>
         </article>
 
@@ -265,12 +265,11 @@
               <line x1="8" x2="16" y1="21" y2="21" />
               <line x1="12" x2="12" y1="17" y2="21" />
             </svg>
-            <h3>Primary GPU &amp; Thermal Sensor</h3>
+            <h3>GPU Load &amp; Temperature</h3>
           </div>
           <p>
-            Selects your discrete GPU via <code>IDXGIFactory6</code> and reads hardware core load
-            and live <code>°C</code> temperatures via optional NVIDIA <code>nvapi</code> with automatic
-            <code>PDH</code> fallback.
+            Tracks your main graphics card usage alongside a live °C temperature badge with green,
+            amber, and red heat warnings on supported NVIDIA GPUs.
           </p>
         </article>
 
@@ -281,11 +280,11 @@
               <path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65" />
               <path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65" />
             </svg>
-            <h3>VRAM &amp; Shared Spill</h3>
+            <h3>Video Memory (VRAM)</h3>
           </div>
           <p>
-            Tracks dedicated VRAM and shared system memory strictly on the active adapter LUID,
-            preventing multi-GPU VRAM summing on Optimus and iGPU + dGPU systems.
+            Displays dedicated GPU memory and shared system memory separately, automatically focusing on
+            your main gaming graphics card.
           </p>
         </article>
 
@@ -296,11 +295,11 @@
               <path d="M3 5V19A9 3 0 0 0 21 19V5" />
               <path d="M3 12A9 3 0 0 0 21 12" />
             </svg>
-            <h3>RAM &amp; Commit Charge</h3>
+            <h3>RAM &amp; Memory Pressure</h3>
           </div>
           <p>
-            Reports physical memory in use alongside Windows commit charge via
-            <code>K32GetPerformanceInfo</code> to surface pagefile thrashing before games stutter.
+            Keeps live physical RAM used and overall system memory limit visible so you know right
+            away if a game is running tight on memory.
           </p>
         </article>
 
@@ -312,11 +311,11 @@
               <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
               <path d="M8 16H3v5" />
             </svg>
-            <h3>Silent Self-Updating</h3>
+            <h3>Easy Built-In Updates</h3>
           </div>
           <p>
-            Checks GitHub Releases silently on startup, confirms before downloading, verifies
-            SHA-256 digests, and swaps the binary cleanly with a miniature progress bar.
+            Checks quietly for updates when opened, asks before downloading, and installs new versions
+            with a clean inline progress bar.
           </p>
         </article>
 
@@ -326,11 +325,11 @@
               <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
               <path d="m9 12 2 2 4-4" />
             </svg>
-            <h3>Normal &amp; Compact Modes</h3>
+            <h3>Two Views &amp; Zero Bloat</h3>
           </div>
           <p>
-            Toggle between the detailed card and a low-profile single-row bar anytime, saved
-            automatically across restarts, portable moves, and self-updates with zero dependencies.
+            Switch between the full card and a slim top bar anytime. Runs with minimal CPU overhead,
+            pauses when minimized, and never hooks into your games.
           </p>
         </article>
       </div>
