@@ -425,13 +425,16 @@ public sealed class UpdateService
     return NormalizeVersion(asm.GetName().Version ?? new Version(1, 0, 0));
   }
 
-  private static bool DetectSelfContained()
+  private static bool DetectSelfContained() => DetectSelfContained(AppContext.BaseDirectory);
+
+  internal static bool DetectSelfContained(string baseDirectory)
   {
-    if (string.IsNullOrEmpty(typeof(UpdateService).Assembly.Location))
+    string sidecarDll = Path.Combine(baseDirectory, "HardwareMonitor.dll");
+    if (!File.Exists(sidecarDll))
       return true;
 
-    string sidecarDll = Path.Combine(AppContext.BaseDirectory, "HardwareMonitor.dll");
-    return !File.Exists(sidecarDll);
+    string bundledCoreClr = Path.Combine(baseDirectory, "coreclr.dll");
+    return File.Exists(bundledCoreClr);
   }
 
   private static string NormalizeSha256Hex(string digest)

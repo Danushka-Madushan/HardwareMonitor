@@ -280,6 +280,32 @@ public sealed class UpdateServiceTests
     });
   }
 
+  [Fact]
+  public void DetectSelfContained_DistinguishesSingleFileUnpackedAndFrameworkDependent()
+  {
+    string tempDir = Path.Combine(Path.GetTempPath(), $"hm_sc_{Guid.NewGuid():N}");
+    try
+    {
+      Directory.CreateDirectory(tempDir);
+
+      // Single-file standalone: HardwareMonitor.dll is bundled inside the .exe.
+      Assert.True(UpdateService.DetectSelfContained(tempDir));
+
+      // Framework-dependent: HardwareMonitor.dll exists without bundled coreclr.dll.
+      File.WriteAllText(Path.Combine(tempDir, "HardwareMonitor.dll"), string.Empty);
+      Assert.False(UpdateService.DetectSelfContained(tempDir));
+
+      // Unpacked self-contained: both HardwareMonitor.dll and coreclr.dll exist.
+      File.WriteAllText(Path.Combine(tempDir, "coreclr.dll"), string.Empty);
+      Assert.True(UpdateService.DetectSelfContained(tempDir));
+    }
+    finally
+    {
+      if (Directory.Exists(tempDir))
+        Directory.Delete(tempDir, recursive: true);
+    }
+  }
+
   private static async Task RunWithDispatcherAsync(Func<Dispatcher, Task> body)
   {
     var ready = new ManualResetEventSlim();
