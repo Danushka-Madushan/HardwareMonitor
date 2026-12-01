@@ -81,6 +81,41 @@
       </Viewbox>
     </DataTemplate>
 
+    <DataTemplate x:Key="AttachedAppIconTemplate">
+      <Grid>
+        <Path Stretch="Uniform"
+              Margin="1"
+              Stroke="{StaticResource SecondaryTextBrush}"
+              StrokeThickness="1.35"
+              StrokeLineJoin="Round"
+              Data="M 3,4 L 21,4 L 21,20 L 3,20 Z M 3,8 L 21,8">
+          <Path.Style>
+            <Style TargetType="Path">
+              <Setter Property="Visibility" Value="Collapsed" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding}" Value="{x:Null}">
+                  <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Path.Style>
+        </Path>
+        <Image Stretch="Uniform"
+               RenderOptions.BitmapScalingMode="HighQuality">
+          <Image.Style>
+            <Style TargetType="Image">
+              <Setter Property="Source" Value="{Binding}" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding}" Value="{x:Null}">
+                  <Setter Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Image.Style>
+        </Image>
+      </Grid>
+    </DataTemplate>
+
     <Style x:Key="GpuTempBadgeBorderStyle" TargetType="Border">
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="CornerRadius" Value="3" />
@@ -432,6 +467,148 @@
           </Grid>
         </Border>
 
+        <!-- Compact Attached Process Row (Mirrors Compact Row 1 when attached) -->
+        <Border BorderBrush="{StaticResource DividerBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="12,6,8,6"
+                Visibility="{Binding IsCompactAttachedRowVisible, Converter={StaticResource BoolToVis}}"
+                ToolTip="{Binding AttachedTooltipText}">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <ContentControl Grid.Column="0"
+                            Content="{Binding AttachedProcessIcon}"
+                            ContentTemplate="{StaticResource AttachedAppIconTemplate}"
+                            Width="16"
+                            Height="16"
+                            VerticalAlignment="Center"
+                            Margin="0,0,8,0" />
+
+            <StackPanel Grid.Column="1"
+                        Orientation="Horizontal"
+                        VerticalAlignment="Center">
+              <TextBlock Text="{Binding AttachedCompactName}"
+                         Foreground="{StaticResource PrimaryTextBrush}"
+                         FontSize="12"
+                         FontWeight="SemiBold"
+                         MaxWidth="96"
+                         TextTrimming="CharacterEllipsis"
+                         VerticalAlignment="Center" />
+
+              <Border Style="{StaticResource CompactDividerStyle}" />
+
+              <!-- Attached RAM -->
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ContentControl Grid.Column="0"
+                                ContentTemplate="{StaticResource RamIconTemplate}"
+                                Width="16"
+                                Height="16"
+                                VerticalAlignment="Center"
+                                Margin="0,0,7,0" />
+                <StackPanel Grid.Column="1"
+                            VerticalAlignment="Center"
+                            MinWidth="86">
+                  <Grid Margin="0,0,0,3">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*" />
+                      <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0"
+                               Text="RAM"
+                               Foreground="{StaticResource PrimaryTextBrush}"
+                               FontSize="12"
+                               VerticalAlignment="Bottom" />
+                    <TextBlock Grid.Column="1"
+                               Text="{Binding AttachedRamText}"
+                               Foreground="{StaticResource PrimaryTextBrush}"
+                               FontSize="12.5"
+                               FontWeight="SemiBold"
+                               MinWidth="46"
+                               TextAlignment="Right"
+                               Margin="6,0,0,0"
+                               VerticalAlignment="Bottom" />
+                  </Grid>
+                  <ProgressBar Style="{StaticResource MinimalProgressBarStyle}"
+                               Height="3"
+                               Value="{Binding AttachedRamPercent, Mode=OneWay}" />
+                </StackPanel>
+              </Grid>
+
+              <Border Style="{StaticResource CompactDividerStyle}" />
+
+              <!-- Attached GPU -->
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ContentControl Grid.Column="0"
+                                ContentTemplate="{StaticResource GpuIconTemplate}"
+                                Width="16"
+                                Height="16"
+                                VerticalAlignment="Center"
+                                Margin="0,0,7,0" />
+                <StackPanel Grid.Column="1"
+                            VerticalAlignment="Center"
+                            MinWidth="82">
+                  <Grid Margin="0,0,0,3">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*" />
+                      <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0"
+                               Text="GPU"
+                               Foreground="{StaticResource PrimaryTextBrush}"
+                               FontSize="12"
+                               VerticalAlignment="Bottom" />
+                    <TextBlock Grid.Column="1"
+                               Text="{Binding AttachedGpuText}"
+                               Foreground="{StaticResource PrimaryTextBrush}"
+                               FontSize="12.5"
+                               FontWeight="SemiBold"
+                               MinWidth="40"
+                               TextAlignment="Right"
+                               Margin="6,0,0,0"
+                               VerticalAlignment="Bottom" />
+                  </Grid>
+                  <ProgressBar Style="{StaticResource MinimalProgressBarStyle}"
+                               Height="3"
+                               Value="{Binding AttachedGpuPercent, Mode=OneWay}" />
+                </StackPanel>
+              </Grid>
+            </StackPanel>
+
+            <StackPanel Grid.Column="2"
+                        Orientation="Horizontal"
+                        VerticalAlignment="Center">
+              <Border Style="{StaticResource CompactDividerStyle}"
+                      Margin="10,2,6,2" />
+              <Button Style="{StaticResource TitleBarButtonStyle}"
+                      Width="24"
+                      Height="24"
+                      ToolTip="Detach process"
+                      Click="DetachProcessButton_Click">
+                <Path Width="9"
+                      Height="9"
+                      Stretch="Uniform"
+                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                      StrokeThickness="1.25"
+                      StrokeStartLineCap="Round"
+                      StrokeEndLineCap="Round"
+                      Data="M 1.5,1.5 L 8.5,8.5 M 8.5,1.5 L 1.5,8.5" />
+              </Button>
+            </StackPanel>
+          </Grid>
+        </Border>
+
         <!-- Normal Mode Body -->
         <StackPanel Margin="14,13,16,15"
                     Visibility="{Binding IsNormalMode, Converter={StaticResource BoolToVis}}">
@@ -585,16 +762,105 @@
                        FontSize="12"
                        Margin="0,5,0,0" />
           </Grid>
+
+          <!-- Attached Process Section (Normal Mode Bottom) -->
+          <Border BorderBrush="{StaticResource DividerBrush}"
+                  BorderThickness="0,1,0,0"
+                  Margin="0,12,0,0"
+                  Padding="0,11,0,0"
+                  Visibility="{Binding HasAttachedProcess, Converter={StaticResource BoolToVis}}"
+                  ToolTip="{Binding AttachedTooltipText}">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+              </Grid.ColumnDefinitions>
+
+              <ContentControl Grid.Column="0"
+                              Content="{Binding AttachedProcessIcon}"
+                              ContentTemplate="{StaticResource AttachedAppIconTemplate}"
+                              Width="24"
+                              Height="24"
+                              HorizontalAlignment="Center"
+                              VerticalAlignment="Top"
+                              Margin="0,2,14,0" />
+
+              <StackPanel Grid.Column="1">
+                <Grid Margin="0,0,0,7">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0"
+                             Text="{Binding AttachedProcessTitle}"
+                             Foreground="{StaticResource PrimaryTextBrush}"
+                             FontSize="13"
+                             FontWeight="SemiBold"
+                             TextTrimming="CharacterEllipsis"
+                             VerticalAlignment="Center" />
+                  <Button Grid.Column="1"
+                          Style="{StaticResource TitleBarButtonStyle}"
+                          Width="20"
+                          Height="20"
+                          ToolTip="Detach process"
+                          Click="DetachProcessButton_Click"
+                          Margin="6,0,0,0">
+                    <Path Width="8"
+                          Height="8"
+                          Stretch="Uniform"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.25"
+                          StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round"
+                          Data="M 1.5,1.5 L 8.5,8.5 M 8.5,1.5 L 1.5,8.5" />
+                  </Button>
+                </Grid>
+
+                <!-- Process RAM -->
+                <Grid Margin="0,0,0,4">
+                  <TextBlock Text="RAM Utilization"
+                             Foreground="{StaticResource SecondaryTextBrush}"
+                             FontSize="11.5"
+                             VerticalAlignment="Bottom" />
+                  <TextBlock Text="{Binding AttachedRamText}"
+                             Foreground="{StaticResource PrimaryTextBrush}"
+                             FontSize="13"
+                             FontWeight="SemiBold"
+                             HorizontalAlignment="Right"
+                             VerticalAlignment="Bottom" />
+                </Grid>
+                <ProgressBar Style="{StaticResource MinimalProgressBarStyle}"
+                             Margin="0,0,0,8"
+                             Value="{Binding AttachedRamPercent, Mode=OneWay}" />
+
+                <!-- Process GPU -->
+                <Grid Margin="0,0,0,4">
+                  <TextBlock Text="GPU Utilization"
+                             Foreground="{StaticResource SecondaryTextBrush}"
+                             FontSize="11.5"
+                             VerticalAlignment="Bottom" />
+                  <TextBlock Text="{Binding AttachedGpuText}"
+                             Foreground="{StaticResource PrimaryTextBrush}"
+                             FontSize="13"
+                             FontWeight="SemiBold"
+                             HorizontalAlignment="Right"
+                             VerticalAlignment="Bottom" />
+                </Grid>
+                <ProgressBar Style="{StaticResource MinimalProgressBarStyle}"
+                             Value="{Binding AttachedGpuPercent, Mode=OneWay}" />
+              </StackPanel>
+            </Grid>
+          </Border>
         </StackPanel>
 
-        <!-- Expandable Dropdown Drawer (Menu / About / Future Sections) -->
+        <!-- Expandable Dropdown Drawer (Menu / Attach / About) -->
         <Border BorderBrush="{StaticResource DividerBrush}"
                 BorderThickness="0,1,0,0"
                 Background="#18000000"
                 Padding="14,9,14,10"
                 Visibility="{Binding IsDrawerOpen, Converter={StaticResource BoolToVis}}">
           <StackPanel>
-            <!-- Miniature Dropdown Menu (Extensible for future items e.g. Settings) -->
+            <!-- Miniature Dropdown Menu -->
             <StackPanel Orientation="Horizontal"
                         Visibility="{Binding IsMenuOpen, Converter={StaticResource BoolToVis}}">
               <Button Style="{StaticResource CompactActionButtonStyle}"
@@ -602,8 +868,95 @@
                       Click="ToggleModeButton_Click"
                       Margin="0,0,6,0" />
               <Button Style="{StaticResource CompactActionButtonStyle}"
+                      Content="Attach"
+                      Click="AttachMenuButton_Click"
+                      Margin="0,0,6,0" />
+              <Button Style="{StaticResource CompactActionButtonStyle}"
+                      Content="Detach"
+                      Click="DetachProcessButton_Click"
+                      Visibility="{Binding HasAttachedProcess, Converter={StaticResource BoolToVis}}"
+                      Margin="0,0,6,0" />
+              <Button Style="{StaticResource CompactActionButtonStyle}"
                       Content="About"
                       Click="AboutMenuButton_Click" />
+            </StackPanel>
+
+            <!-- Active Windows Attach Selector -->
+            <StackPanel Visibility="{Binding IsAttachOpen, Converter={StaticResource BoolToVis}}">
+              <Grid Margin="0,0,0,6">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0"
+                           Text="Attach to Window"
+                           Foreground="{StaticResource PrimaryTextBrush}"
+                           FontSize="12"
+                           FontWeight="SemiBold"
+                           VerticalAlignment="Center" />
+                <Button Grid.Column="1"
+                        Style="{StaticResource CompactActionButtonStyle}"
+                        Content="Refresh"
+                        Click="RefreshWindowsButton_Click"
+                        Margin="6,0,4,0" />
+                <Button Grid.Column="2"
+                        Style="{StaticResource CompactActionButtonStyle}"
+                        Content="Close"
+                        Click="AttachMenuButton_Click" />
+              </Grid>
+
+              <ScrollViewer MaxHeight="168"
+                            MaxWidth="480"
+                            HorizontalScrollBarVisibility="Disabled"
+                            VerticalScrollBarVisibility="Auto">
+                <ScrollViewer.Resources>
+                  <Style TargetType="ScrollBar" BasedOn="{StaticResource MinimalScrollBarStyle}" />
+                </ScrollViewer.Resources>
+                <ItemsControl ItemsSource="{Binding ActiveWindows}"
+                              Padding="0,0,4,0">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Button Style="{StaticResource WindowPickerItemButtonStyle}"
+                              Click="AttachWindowItem_Click"
+                              Tag="{Binding}">
+                        <Grid>
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                          </Grid.ColumnDefinitions>
+
+                          <ContentControl Grid.Column="0"
+                                          Content="{Binding Icon}"
+                                          ContentTemplate="{StaticResource AttachedAppIconTemplate}"
+                                          Width="16"
+                                          Height="16"
+                                          VerticalAlignment="Center"
+                                          Margin="0,0,8,0" />
+
+                          <StackPanel Grid.Column="1"
+                                      VerticalAlignment="Center">
+                            <TextBlock Text="{Binding DisplayTitle}"
+                                       Foreground="{StaticResource PrimaryTextBrush}"
+                                       FontSize="11.5"
+                                       TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding Subtitle}"
+                                       Foreground="{StaticResource SecondaryTextBrush}"
+                                       FontSize="10"
+                                       TextTrimming="CharacterEllipsis" />
+                          </StackPanel>
+                        </Grid>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+
+              <TextBlock Text="No active desktop windows found."
+                         Foreground="{StaticResource SecondaryTextBrush}"
+                         FontSize="11"
+                         Margin="0,4,0,2"
+                         Visibility="{Binding IsAttachListEmpty, Converter={StaticResource BoolToVis}}" />
             </StackPanel>
 
             <!-- About Section -->
