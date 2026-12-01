@@ -490,7 +490,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             totalRam,
             out double ramPercent,
             out ulong workingSet,
-            out ulong privateCommit))
+            out ulong privateCommit,
+            out int processCount))
     {
       DetachProcess();
       return;
@@ -503,7 +504,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         privateCommit,
         GpuUsagePercent: null,
         DedicatedVramBytes: null,
-        CpuUsagePercent: null);
+        CpuUsagePercent: null,
+        ProcessCount: processCount);
 
     _attachedTarget = item;
     _lastAttachedSnapshot = null;
@@ -1068,6 +1070,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     AttachedGpuPercent = gpuPct;
     AttachedGpuText = $"{gpuPct:F1}%";
 
+    string processPart = snapshot.ProcessCount > 1
+        ? $" ({snapshot.ProcessCount} processes)"
+        : string.Empty;
     string vramPart = snapshot.DedicatedVramBytes.HasValue
         ? $" | VRAM: {FormatMemory(snapshot.DedicatedVramBytes)}"
         : string.Empty;
@@ -1076,7 +1081,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         : string.Empty;
 
     AttachedTooltipText =
-        $"{_attachedTarget.Subtitle}\nRAM: {AttachedRamText} ({AttachedRamPercent:F1}%) | Commit: {FormatMemory(snapshot.PrivateCommitBytes)} | GPU: {AttachedGpuText}{vramPart}{cpuPart}";
+        $"{_attachedTarget.Subtitle}{processPart}\nRAM: {AttachedRamText} ({AttachedRamPercent:F1}%) | Commit: {FormatMemory(snapshot.PrivateCommitBytes)} | GPU: {AttachedGpuText}{vramPart}{cpuPart}";
 
     _lastAttachedSnapshot = snapshot;
   }

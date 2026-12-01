@@ -46,35 +46,17 @@ public sealed class GpuMonitor : IDisposable
   {
     ObjectDisposedException.ThrowIf(_disposed, this);
 
+    bool pdhCollected = _adapter is not null && _pdh.IsOpen && _pdh.Collect();
+    double? pdhUsage = pdhCollected ? ReadGamingEngineUsage() : null;
+    ulong? dedicatedUsed = pdhCollected ? ReadMemorySum(_dedicatedCounter) : null;
+    ulong? sharedUsed = pdhCollected ? ReadMemorySum(_sharedCounter) : null;
+
     double? nvUsage = null;
     int? temperatureCelsius = null;
     if (_nvApi is not null)
-      _ = _nvApi.TryRead(out nvUsage, out temperatureCelsius);
+      _ = _nvApi.TryRead(out nvUsage, out temperatureCelsius, includeCoreUsage: !pdhUsage.HasValue);
 
-    if (!nvUsage.HasValue && !_engineCounterAdded && _adapter is not null && _pdh.IsOpen)
-      EnsureEngineCounterAdded(FormatLuidToken(_adapter.LuidHighPart, _adapter.LuidLowPart));
-
-    if (_adapter is null || !_pdh.IsOpen || !_pdh.Collect())
-    {
-      if (nvUsage.HasValue)
-        _consecutiveEmptyOrFailedTicks = 0;
-      else
-        HandleEmptyOrFailedTick();
-
-      return new GpuSnapshot(
-          _adapter?.Name,
-          _adapter?.IsIntegrated ?? false,
-          nvUsage,
-          temperatureCelsius,
-          null,
-          _adapter?.DedicatedTotalBytes,
-          null,
-          _adapter?.SharedTotalBytes);
-    }
-
-    double? usage = nvUsage ?? ReadGamingEngineUsage();
-    ulong? dedicatedUsed = ReadMemorySum(_dedicatedCounter);
-    ulong? sharedUsed = ReadMemorySum(_sharedCounter);
+    double? usage = pdhUsage ?? nvUsage;
 
     if (usage is null && dedicatedUsed is null)
       HandleEmptyOrFailedTick();
@@ -82,14 +64,14 @@ public sealed class GpuMonitor : IDisposable
       _consecutiveEmptyOrFailedTicks = 0;
 
     return new GpuSnapshot(
-        _adapter.Name,
-        _adapter.IsIntegrated,
+        _adapter?.Name,
+        _adapter?.IsIntegrated ?? false,
         usage,
         temperatureCelsius,
         dedicatedUsed,
-        _adapter.DedicatedTotalBytes,
+        _adapter?.DedicatedTotalBytes,
         sharedUsed,
-        _adapter.SharedTotalBytes);
+        _adapter?.SharedTotalBytes);
   }
 
   private void HandleEmptyOrFailedTick()
@@ -119,24 +101,14 @@ public sealed class GpuMonitor : IDisposable
     if (_adapter is null)
       return;
 
-    bool skipEngineCounter = false;
     if (_adapter.VendorId == NvidiaVendorId)
-    {
       _nvApi = NvApiGpuTelemetry.TryCreate(_adapter.Name);
-      if (_nvApi is not null &&
-          _nvApi.TryRead(out double? primeUsage, out _) &&
-          primeUsage.HasValue)
-      {
-        skipEngineCounter = true;
-      }
-    }
 
     if (!_pdh.Open())
       return;
 
     string luidToken = FormatLuidToken(_adapter.LuidHighPart, _adapter.LuidLowPart);
-    if (!skipEngineCounter)
-      EnsureEngineCounterAdded(luidToken);
+    EnsureEngineCounterAdded(luidToken);
 
     _dedicatedCounter = _pdh.TryAddEnglishCounter($@"\GPU Adapter Memory({luidToken}*)\Dedicated Usage");
     _sharedCounter = _pdh.TryAddEnglishCounter($@"\GPU Adapter Memory({luidToken}*)\Shared Usage");

@@ -105,6 +105,112 @@ internal sealed class PdhQuerySession : IDisposable
     return anyValidSample;
   }
 
+  public bool ReadMatchingPidDoubles(
+      IntPtr counter,
+      IReadOnlySet<int> targetPids,
+      List<(string InstanceName, double Value)> targetSamples)
+  {
+    if (targetPids.Count == 0 || !TryPopulateArrayBuffer(counter, PdhFmtDouble, out uint itemCount))
+      return false;
+
+    bool anyValidSample = false;
+    for (int i = 0; i < itemCount; i++)
+    {
+      IntPtr itemPtr = IntPtr.Add(_arrayBuffer, i * CounterItemStructSize);
+      var item = Marshal.PtrToStructure<PDH_FMT_COUNTERVALUE_ITEM>(itemPtr);
+
+      if (!IsValidStatus(item.FmtValue.CStatus))
+        continue;
+
+      anyValidSample = true;
+
+      if (!double.IsFinite(item.FmtValue.doubleValue) || item.FmtValue.doubleValue <= 0)
+        continue;
+
+      if (!TryParseInstancePid(item.szName, out int pid) || !targetPids.Contains(pid))
+        continue;
+
+      string name = Marshal.PtrToStringUni(item.szName) ?? string.Empty;
+      targetSamples.Add((name, item.FmtValue.doubleValue));
+    }
+
+    return anyValidSample;
+  }
+
+  public bool TrySumMatchingPidLargeArray(
+      IntPtr counter,
+      IReadOnlySet<int> targetPids,
+      out ulong total,
+      out bool matchedAnyPid)
+  {
+    total = 0;
+    matchedAnyPid = false;
+    if (targetPids.Count == 0 || !TryPopulateArrayBuffer(counter, PdhFmtLarge, out uint itemCount))
+      return false;
+
+    bool hasSample = false;
+    for (int i = 0; i < itemCount; i++)
+    {
+      IntPtr itemPtr = IntPtr.Add(_arrayBuffer, i * CounterItemStructSize);
+      var item = Marshal.PtrToStructure<PDH_FMT_COUNTERVALUE_ITEM>(itemPtr);
+
+      if (!IsValidStatus(item.FmtValue.CStatus))
+        continue;
+
+      hasSample = true;
+
+      if (!TryParseInstancePid(item.szName, out int pid) || !targetPids.Contains(pid))
+        continue;
+
+      matchedAnyPid = true;
+      if (item.FmtValue.largeValue > 0)
+        total += (ulong)item.FmtValue.largeValue;
+    }
+
+    return hasSample;
+  }
+
+  internal static bool TryParseInstancePid(IntPtr szName, out int pid)
+  {
+    pid = 0;
+    if (szName == IntPtr.Zero)
+      return false;
+
+    // Inspect "pid_<N>_" directly in native UTF-16 memory to avoid allocating non-matching instance strings.
+    if (ToAsciiLower((char)Marshal.ReadInt16(szName, 0)) != 'p' ||
+        ToAsciiLower((char)Marshal.ReadInt16(szName, 2)) != 'i' ||
+        ToAsciiLower((char)Marshal.ReadInt16(szName, 4)) != 'd' ||
+        Marshal.ReadInt16(szName, 6) != '_')
+    {
+      return false;
+    }
+
+    int parsed = 0;
+    int offset = 8;
+    bool hasDigit = false;
+    while (offset < 40)
+    {
+      char ch = (char)Marshal.ReadInt16(szName, offset);
+      if (ch == '_')
+        return hasDigit && (pid = parsed) > 0;
+
+      if (ch is < '0' or > '9')
+        return false;
+
+      hasDigit = true;
+      int digit = ch - '0';
+      if (parsed > (int.MaxValue - digit) / 10)
+        return false;
+
+      parsed = parsed * 10 + digit;
+      offset += 2;
+    }
+
+    return false;
+  }
+
+  private static char ToAsciiLower(char ch) => ch is >= 'A' and <= 'Z' ? (char)(ch + 32) : ch;
+
   public bool TrySumLargeArray(IntPtr counter, out ulong total)
   {
     total = 0;

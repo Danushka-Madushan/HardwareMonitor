@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 
 namespace HardwareMonitor.Services;
 
@@ -10,34 +9,43 @@ public sealed record AttachedProcessSnapshot(
     ulong PrivateCommitBytes,
     double? GpuUsagePercent,
     ulong? DedicatedVramBytes,
-    double? CpuUsagePercent);
+    double? CpuUsagePercent,
+    int ProcessCount = 1);
 
 /// <summary>
-/// Tracks RAM, GPU utilization/VRAM, and optional CPU % for a single attached PID
-/// using a cached limited-rights process handle and PID-filtered native PDH counters.
+/// Tracks aggregate RAM, GPU utilization/VRAM, and optional CPU % for an attached
+/// application's full process group (tree + same-install service-launched peers)
+/// using a single native NtQuerySystemInformation(5) snapshot and PID-filtered PDH counters.
 /// </summary>
 public sealed class AttachedProcessMonitor : IDisposable
 {
-  private const uint ProcessQueryLimitedInformation = 0x1000;
-  private const uint Synchronize = 0x00100000;
-  private const uint WaitTimeout = 0x00000102;
-  private const uint StillActive = 259;
   private const int EmptyGpuTicksBeforeRefresh = 3;
   private const int MaxGpuRefreshAttempts = 2;
   private static readonly TimeSpan GpuCounterRefreshCooldown = TimeSpan.FromSeconds(15);
 
   private readonly int _processId;
   private readonly int _processorCount = Math.Max(1, Environment.ProcessorCount);
+  private readonly ProcessTreeReader _treeReader = new();
   private readonly PdhQuerySession _pdh = new();
+
+  private readonly List<ProcessSystemEntry> _entriesScratch = new(256);
+  private readonly Dictionary<int, ProcessSystemEntry> _byPidScratch = new(256);
+  private readonly Dictionary<int, List<int>> _childrenScratch = new(64);
+  private readonly HashSet<int> _visitedRootsScratch = new(16);
+  private readonly List<int> _queueScratch = new(32);
+  private readonly HashSet<int> _groupPids = new(32);
+
   private readonly List<(string InstanceName, double Value)> _engineScratch = new();
   private readonly Dictionary<string, double> _primaryGroups = new(StringComparer.OrdinalIgnoreCase);
   private readonly Dictionary<string, double> _fallbackGroups = new(StringComparer.OrdinalIgnoreCase);
 
-  private IntPtr _processHandle;
-  private bool _hasSynchronizeAccess;
+  private Dictionary<(int Pid, long CreateTime), long> _prevCpuByPid = new();
+  private Dictionary<(int Pid, long CreateTime), long> _currCpuByPid = new();
+
+  private long _anchorCreateTime;
+  private bool _anchorFoundAtInit;
   private IntPtr _gpuEngineCounter;
   private IntPtr _gpuMemoryCounter;
-  private long _prevCpuTime100Ns = -1;
   private long _prevTimestamp;
   private int _emptyGpuTicks;
   private int _gpuRefreshAttempts;
@@ -50,19 +58,11 @@ public sealed class AttachedProcessMonitor : IDisposable
   {
     _processId = processId;
 
-    _processHandle = OpenProcess(ProcessQueryLimitedInformation | Synchronize, false, (uint)processId);
-    if (_processHandle != IntPtr.Zero)
+    if (processId > 0 && TryResolveCurrentGroup(expectedCreateTime: 0, out ProcessSystemEntry anchor))
     {
-      _hasSynchronizeAccess = true;
-    }
-    else
-    {
-      _processHandle = OpenProcess(ProcessQueryLimitedInformation, false, (uint)processId);
-    }
-
-    if (_processHandle != IntPtr.Zero && IsProcessAliveCore())
-    {
-      PrimeCpuBaseline();
+      _anchorCreateTime = anchor.CreateTime100Ns;
+      _anchorFoundAtInit = true;
+      CaptureCpuBaselines();
       InitializeGpuCounters();
     }
   }
@@ -71,10 +71,12 @@ public sealed class AttachedProcessMonitor : IDisposable
   {
     ObjectDisposedException.ThrowIf(_disposed, this);
 
-    if (_processHandle == IntPtr.Zero || !IsProcessAliveCore())
+    if (!_anchorFoundAtInit)
       return;
 
-    PrimeCpuBaseline();
+    if (TryResolveCurrentGroup(_anchorCreateTime, out _))
+      CaptureCpuBaselines();
+
     if (_pdh.IsOpen && (_gpuEngineCounter != IntPtr.Zero || _gpuMemoryCounter != IntPtr.Zero))
       _ = _pdh.Collect();
   }
@@ -83,15 +85,12 @@ public sealed class AttachedProcessMonitor : IDisposable
   {
     ObjectDisposedException.ThrowIf(_disposed, this);
 
-    if (_processHandle == IntPtr.Zero || !IsProcessAliveCore())
-      return new AttachedProcessSnapshot(false, 0.0, 0, 0, null, null, null);
+    if (!_anchorFoundAtInit || !TryResolveCurrentGroup(_anchorCreateTime, out _))
+      return new AttachedProcessSnapshot(false, 0.0, 0, 0, null, null, null, 0);
 
-    ulong workingSet = 0;
-    ulong privateCommit = 0;
-    _ = TryReadMemory(_processHandle, out workingSet, out privateCommit);
-
+    SumGroupMemory(_groupPids, _byPidScratch, out ulong workingSet, out ulong privateCommit);
     double ramPercent = ComputeRamPercent(workingSet, totalSystemRamBytes);
-    double? cpuPercent = SampleCpuPercent();
+    double? cpuPercent = SampleGroupCpuPercent();
 
     double? gpuPercent = null;
     ulong? dedicatedVram = null;
@@ -100,9 +99,10 @@ public sealed class AttachedProcessMonitor : IDisposable
         (_gpuEngineCounter != IntPtr.Zero || _gpuMemoryCounter != IntPtr.Zero) &&
         _pdh.Collect())
     {
-      gpuPercent = ReadProcessGpuUsage();
+      gpuPercent = ReadProcessGroupGpuUsage();
       if (_gpuMemoryCounter != IntPtr.Zero &&
-          _pdh.TrySumLargeArray(_gpuMemoryCounter, out ulong vramSum))
+          _pdh.TrySumMatchingPidLargeArray(_gpuMemoryCounter, _groupPids, out ulong vramSum, out bool matchedVram) &&
+          matchedVram)
       {
         dedicatedVram = vramSum;
       }
@@ -125,12 +125,13 @@ public sealed class AttachedProcessMonitor : IDisposable
         privateCommit,
         gpuPercent,
         dedicatedVram,
-        cpuPercent);
+        cpuPercent,
+        ProcessCount: _groupPids.Count);
   }
 
   /// <summary>
-  /// Samples just process aliveness and memory immediately using a short-lived handle,
-  /// avoiding PDH initialization or queries on the UI thread when attaching.
+  /// Samples process aliveness and process-tree memory immediately using one fast
+  /// NtQuerySystemInformation(5) pass, avoiding PDH or disk metadata latency on the UI thread.
   /// </summary>
   public static bool TrySampleMemory(
       int processId,
@@ -139,47 +140,83 @@ public sealed class AttachedProcessMonitor : IDisposable
       out ulong workingSet,
       out ulong privateCommit)
   {
+    return TrySampleMemory(
+        processId,
+        totalSystemRamBytes,
+        out ramPercent,
+        out workingSet,
+        out privateCommit,
+        out _);
+  }
+
+  public static bool TrySampleMemory(
+      int processId,
+      ulong totalSystemRamBytes,
+      out double ramPercent,
+      out ulong workingSet,
+      out ulong privateCommit,
+      out int processCount)
+  {
     ramPercent = 0.0;
     workingSet = 0;
     privateCommit = 0;
+    processCount = 0;
 
     if (processId <= 0)
       return false;
 
-    IntPtr handle = OpenProcess(ProcessQueryLimitedInformation, false, (uint)processId);
-    if (handle == IntPtr.Zero)
+    using var reader = new ProcessTreeReader();
+    var entries = new List<ProcessSystemEntry>(256);
+    if (!reader.TryReadProcesses(entries))
       return false;
 
-    try
-    {
-      if (!GetExitCodeProcess(handle, out uint exitCode) || exitCode != StillActive)
-        return false;
+    var byPid = new Dictionary<int, ProcessSystemEntry>(entries.Count);
+    var children = new Dictionary<int, List<int>>(64);
+    var visited = new HashSet<int>(16);
+    var queue = new List<int>(32);
+    var groupPids = new HashSet<int>(32);
 
-      _ = TryReadMemory(handle, out workingSet, out privateCommit);
-      ramPercent = ComputeRamPercent(workingSet, totalSystemRamBytes);
-      return true;
-    }
-    finally
+    if (!ProcessTreeReader.ResolveAppGroupPids(
+            processId,
+            expectedAnchorCreateTime: 0,
+            entries,
+            resolveExeMeta: null,
+            byPid,
+            children,
+            visited,
+            queue,
+            groupPids,
+            out _))
     {
-      _ = CloseHandle(handle);
+      return false;
     }
+
+    SumGroupMemory(groupPids, byPid, out workingSet, out privateCommit);
+    ramPercent = ComputeRamPercent(workingSet, totalSystemRamBytes);
+    processCount = groupPids.Count;
+    return true;
   }
 
-  private static bool TryReadMemory(IntPtr processHandle, out ulong workingSet, out ulong privateCommit)
+  internal static void SumGroupMemory(
+      IReadOnlySet<int> groupPids,
+      IReadOnlyDictionary<int, ProcessSystemEntry> byPid,
+      out ulong workingSetBytes,
+      out ulong privateCommitBytes)
   {
-    workingSet = 0;
-    privateCommit = 0;
-    var memCounters = new PROCESS_MEMORY_COUNTERS_EX
+    workingSetBytes = 0;
+    privateCommitBytes = 0;
+
+    foreach (int pid in groupPids)
     {
-      cb = (uint)Marshal.SizeOf<PROCESS_MEMORY_COUNTERS_EX>()
-    };
+      if (!byPid.TryGetValue(pid, out ProcessSystemEntry entry))
+        continue;
 
-    if (!K32GetProcessMemoryInfo(processHandle, ref memCounters, memCounters.cb))
-      return false;
-
-    workingSet = (ulong)memCounters.WorkingSetSize;
-    privateCommit = (ulong)memCounters.PrivateUsage;
-    return true;
+      ulong mem = entry.PrivateWorkingSetBytes > 0
+          ? entry.PrivateWorkingSetBytes
+          : entry.WorkingSetBytes;
+      workingSetBytes += mem;
+      privateCommitBytes += entry.PrivateCommitBytes;
+    }
   }
 
   internal static double ComputeRamPercent(ulong workingSetBytes, ulong totalSystemRamBytes)
@@ -214,6 +251,75 @@ public sealed class AttachedProcessMonitor : IDisposable
     return Math.Clamp(deltaCpu / totalCapacity100Ns * 100.0, 0.0, 100.0);
   }
 
+  private bool TryResolveCurrentGroup(long expectedCreateTime, out ProcessSystemEntry anchorEntry)
+  {
+    anchorEntry = default;
+    if (!_treeReader.TryReadProcesses(_entriesScratch))
+      return false;
+
+    return ProcessTreeReader.ResolveAppGroupPids(
+        _processId,
+        expectedCreateTime,
+        _entriesScratch,
+        _treeReader.GetOrResolveExeMeta,
+        _byPidScratch,
+        _childrenScratch,
+        _visitedRootsScratch,
+        _queueScratch,
+        _groupPids,
+        out anchorEntry);
+  }
+
+  private void CaptureCpuBaselines()
+  {
+    _prevCpuByPid.Clear();
+    foreach (int pid in _groupPids)
+    {
+      if (_byPidScratch.TryGetValue(pid, out ProcessSystemEntry entry))
+        _prevCpuByPid[(entry.ProcessId, entry.CreateTime100Ns)] = entry.CpuTime100Ns;
+    }
+
+    _prevTimestamp = Stopwatch.GetTimestamp();
+  }
+
+  private double? SampleGroupCpuPercent()
+  {
+    long currTimestamp = Stopwatch.GetTimestamp();
+    long deltaCpu100Ns = 0;
+    bool hasAnyPrevCpu = false;
+
+    _currCpuByPid.Clear();
+    foreach (int pid in _groupPids)
+    {
+      if (!_byPidScratch.TryGetValue(pid, out ProcessSystemEntry entry))
+        continue;
+
+      var key = (entry.ProcessId, entry.CreateTime100Ns);
+      _currCpuByPid[key] = entry.CpuTime100Ns;
+
+      if (_prevCpuByPid.TryGetValue(key, out long prevCpu))
+      {
+        hasAnyPrevCpu = true;
+        if (entry.CpuTime100Ns >= prevCpu)
+          deltaCpu100Ns += entry.CpuTime100Ns - prevCpu;
+      }
+    }
+
+    double? result = hasAnyPrevCpu
+        ? ComputeCpuPercent(
+            0,
+            deltaCpu100Ns,
+            _prevTimestamp,
+            currTimestamp,
+            Stopwatch.Frequency,
+            _processorCount)
+        : null;
+
+    (_prevCpuByPid, _currCpuByPid) = (_currCpuByPid, _prevCpuByPid);
+    _prevTimestamp = currTimestamp;
+    return result;
+  }
+
   private void InitializeGpuCounters()
   {
     _lastGpuCounterRefreshUtc = DateTime.UtcNow;
@@ -226,9 +332,9 @@ public sealed class AttachedProcessMonitor : IDisposable
     if (!_pdh.Open())
       return;
 
-    // Filter strictly in PDH native code to the single attached PID.
-    _gpuEngineCounter = _pdh.TryAddEnglishCounter($@"\GPU Engine(pid_{_processId}_*)\Utilization Percentage");
-    _gpuMemoryCounter = _pdh.TryAddEnglishCounter($@"\GPU Process Memory(pid_{_processId}_*)\Dedicated Usage");
+    // Query wildcard counters once so dynamically spawned/exited subprocesses track automatically without query rebuilds.
+    _gpuEngineCounter = _pdh.TryAddEnglishCounter(@"\GPU Engine(*)\Utilization Percentage");
+    _gpuMemoryCounter = _pdh.TryAddEnglishCounter(@"\GPU Process Memory(*)\Dedicated Usage");
 
     if (_gpuEngineCounter != IntPtr.Zero || _gpuMemoryCounter != IntPtr.Zero)
       _ = _pdh.Collect();
@@ -248,68 +354,19 @@ public sealed class AttachedProcessMonitor : IDisposable
     }
   }
 
-  private double? ReadProcessGpuUsage()
+  private double? ReadProcessGroupGpuUsage()
   {
     if (_gpuEngineCounter == IntPtr.Zero)
       return null;
 
     _engineScratch.Clear();
-    bool hasSample = _pdh.ReadArray(
-        _gpuEngineCounter,
-        PdhQuerySession.PdhFmtDouble,
-        (name, value) => _engineScratch.Add((name, value.doubleValue)),
-        skipNonPositiveDoubleNames: true);
-
-    if (!hasSample)
+    if (!_pdh.ReadMatchingPidDoubles(_gpuEngineCounter, _groupPids, _engineScratch))
       return null;
 
     if (_engineScratch.Count == 0)
       return 0.0;
 
     return GpuMonitor.AggregateGamingEngineUsage(_engineScratch, _primaryGroups, _fallbackGroups) ?? 0.0;
-  }
-
-  private bool IsProcessAliveCore()
-  {
-    if (_processHandle == IntPtr.Zero)
-      return false;
-
-    if (_hasSynchronizeAccess)
-      return WaitForSingleObject(_processHandle, 0) == WaitTimeout;
-
-    return GetExitCodeProcess(_processHandle, out uint exitCode) && exitCode == StillActive;
-  }
-
-  private void PrimeCpuBaseline()
-  {
-    if (GetProcessTimes(_processHandle, out _, out _, out long kernelTime, out long userTime))
-    {
-      _prevCpuTime100Ns = kernelTime + userTime;
-      _prevTimestamp = Stopwatch.GetTimestamp();
-    }
-  }
-
-  private double? SampleCpuPercent()
-  {
-    if (!GetProcessTimes(_processHandle, out _, out _, out long kernelTime, out long userTime))
-      return null;
-
-    long currCpu = kernelTime + userTime;
-    long currTimestamp = Stopwatch.GetTimestamp();
-
-    double? result = _prevCpuTime100Ns >= 0
-        ? ComputeCpuPercent(
-            _prevCpuTime100Ns,
-            currCpu,
-            _prevTimestamp,
-            currTimestamp,
-            Stopwatch.Frequency,
-            _processorCount)
-        : null;
-
-    _prevCpuTime100Ns = currCpu;
-    _prevTimestamp = currTimestamp;
-    return result;
   }
 
   public void Dispose()
@@ -319,60 +376,6 @@ public sealed class AttachedProcessMonitor : IDisposable
 
     _disposed = true;
     _pdh.Dispose();
-
-    if (_processHandle != IntPtr.Zero)
-    {
-      _ = CloseHandle(_processHandle);
-      _processHandle = IntPtr.Zero;
-    }
+    _treeReader.Dispose();
   }
-
-  [StructLayout(LayoutKind.Sequential)]
-  private struct PROCESS_MEMORY_COUNTERS_EX
-  {
-    public uint cb;
-    public uint PageFaultCount;
-    public UIntPtr PeakWorkingSetSize;
-    public UIntPtr WorkingSetSize;
-    public UIntPtr QuotaPeakPagedPoolUsage;
-    public UIntPtr QuotaPagedPoolUsage;
-    public UIntPtr QuotaPeakNonPagedPoolUsage;
-    public UIntPtr QuotaNonPagedPoolUsage;
-    public UIntPtr PagefileUsage;
-    public UIntPtr PeakPagefileUsage;
-    public UIntPtr PrivateUsage;
-  }
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  private static extern IntPtr OpenProcess(
-      uint desiredAccess,
-      [MarshalAs(UnmanagedType.Bool)] bool inheritHandle,
-      uint processId);
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  [return: MarshalAs(UnmanagedType.Bool)]
-  private static extern bool GetExitCodeProcess(IntPtr processHandle, out uint exitCode);
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  [return: MarshalAs(UnmanagedType.Bool)]
-  private static extern bool GetProcessTimes(
-      IntPtr processHandle,
-      out long creationTime,
-      out long exitTime,
-      out long kernelTime,
-      out long userTime);
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  [return: MarshalAs(UnmanagedType.Bool)]
-  private static extern bool K32GetProcessMemoryInfo(
-      IntPtr processHandle,
-      ref PROCESS_MEMORY_COUNTERS_EX counters,
-      uint cb);
-
-  [DllImport("kernel32.dll", SetLastError = true)]
-  [return: MarshalAs(UnmanagedType.Bool)]
-  private static extern bool CloseHandle(IntPtr handle);
 }

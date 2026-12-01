@@ -65,7 +65,7 @@ public sealed class NvApiTests(ITestOutputHelper output)
   }
 
   [Fact]
-  public void LiveGpuMonitor_ReadsNvApiTemperatureAndUsageSafelyOnCurrentSystem()
+  public void LiveGpuMonitor_ReadsNvApiTemperatureAndPdhUsageSafelyOnCurrentSystem()
   {
     using var gpuMonitor = new GpuMonitor();
     Thread.Sleep(250);
@@ -80,13 +80,22 @@ public sealed class NvApiTests(ITestOutputHelper output)
     if (snap.UsagePercent.HasValue)
       Assert.InRange(snap.UsagePercent.Value, 0.0, 100.0);
 
-    // Consecutive reads exercise reused stack structs and NVAPI core-usage fast path.
-    Thread.Sleep(150);
+    // Consecutive reads exercise PDH WDDM utilization + NVAPI thermal telemetry.
+    Thread.Sleep(250);
     GpuSnapshot second = gpuMonitor.Read();
     if (second.TemperatureCelsius.HasValue)
       Assert.InRange(second.TemperatureCelsius.Value, 1, 130);
 
     if (second.UsagePercent.HasValue)
       Assert.InRange(second.UsagePercent.Value, 0.0, 100.0);
+
+    using NvApiGpuTelemetry? nvApi = NvApiGpuTelemetry.TryCreate(snap.AdapterName);
+    if (nvApi is not null)
+    {
+      bool ok = nvApi.TryRead(out double? coreUsage, out int? tempOnly, includeCoreUsage: false);
+      Assert.Null(coreUsage);
+      if (ok && tempOnly.HasValue)
+        Assert.InRange(tempOnly.Value, 1, 130);
+    }
   }
 }

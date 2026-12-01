@@ -113,7 +113,10 @@ internal sealed class NvApiGpuTelemetry : IDisposable
     }
   }
 
-  public bool TryRead(out double? coreUsagePercent, out int? temperatureCelsius)
+  public bool TryRead(
+      out double? coreUsagePercent,
+      out int? temperatureCelsius,
+      bool includeCoreUsage = true)
   {
     coreUsagePercent = null;
     temperatureCelsius = null;
@@ -161,7 +164,7 @@ internal sealed class NvApiGpuTelemetry : IDisposable
       }
     }
 
-    if (_getDynamicPstates is not null)
+    if (includeCoreUsage && _getDynamicPstates is not null)
     {
       var pstates = new NV_GPU_DYNAMIC_PSTATES_INFO_EX
       {
