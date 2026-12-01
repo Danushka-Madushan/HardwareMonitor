@@ -177,7 +177,8 @@
             MouseLeftButtonDown="Card_MouseLeftButtonDown">
       <StackPanel>
         <!-- Title Bar (Normal) / Single-Row Bar (Compact) -->
-        <Border BorderBrush="{StaticResource DividerBrush}">
+        <Border x:Name="TopBarContainer"
+                BorderBrush="{StaticResource DividerBrush}">
           <Border.Style>
             <Style TargetType="Border">
               <Setter Property="BorderThickness" Value="0,0,0,1" />
@@ -854,7 +855,8 @@
         </StackPanel>
 
         <!-- Expandable Dropdown Drawer (Menu / Attach / About) -->
-        <Border BorderBrush="{StaticResource DividerBrush}"
+        <Border MaxWidth="{Binding ActualWidth, ElementName=TopBarContainer}"
+                BorderBrush="{StaticResource DividerBrush}"
                 BorderThickness="0,1,0,0"
                 Background="#18000000"
                 Padding="14,9,14,10"
@@ -907,13 +909,15 @@
               </Grid>
 
               <ScrollViewer MaxHeight="168"
-                            MaxWidth="480"
+                            HorizontalAlignment="Stretch"
                             HorizontalScrollBarVisibility="Disabled"
                             VerticalScrollBarVisibility="Auto">
                 <ScrollViewer.Resources>
                   <Style TargetType="ScrollBar" BasedOn="{StaticResource MinimalScrollBarStyle}" />
                 </ScrollViewer.Resources>
                 <ItemsControl ItemsSource="{Binding ActiveWindows}"
+                              HorizontalAlignment="Stretch"
+                              HorizontalContentAlignment="Stretch"
                               Padding="0,0,4,0">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate>
