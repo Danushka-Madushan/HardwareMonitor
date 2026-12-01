@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using HardwareMonitor.Services;
 using HardwareMonitor.ViewModels;
 
 namespace HardwareMonitor;
@@ -36,7 +37,14 @@ public partial class MainWindow : Window
   private void ViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
   {
     if (e.PropertyName == nameof(MainViewModel.IsCompactMode))
+    {
       ApplyWindowModeSizing(clampToScreen: true);
+    }
+    else if (e.PropertyName is nameof(MainViewModel.HasAttachedProcess)
+             or nameof(MainViewModel.ActiveDrawerSection))
+    {
+      Dispatcher.BeginInvoke(ClampToWorkArea, DispatcherPriority.Loaded);
+    }
   }
 
   private void ApplyWindowModeSizing(bool clampToScreen)
@@ -96,6 +104,27 @@ public partial class MainWindow : Window
   private void AboutMenuButton_Click(object sender, RoutedEventArgs e)
   {
     _viewModel.OpenAboutSection();
+  }
+
+  private async void AttachMenuButton_Click(object sender, RoutedEventArgs e)
+  {
+    await _viewModel.OpenAttachSectionAsync();
+  }
+
+  private async void RefreshWindowsButton_Click(object sender, RoutedEventArgs e)
+  {
+    await _viewModel.RefreshActiveWindowsAsync();
+  }
+
+  private void AttachWindowItem_Click(object sender, RoutedEventArgs e)
+  {
+    if (sender is Button { Tag: AttachableWindowItem item })
+      _viewModel.AttachToProcess(item);
+  }
+
+  private void DetachProcessButton_Click(object sender, RoutedEventArgs e)
+  {
+    _viewModel.DetachProcess();
   }
 
   private void RepoLinkButton_Click(object sender, RoutedEventArgs e)

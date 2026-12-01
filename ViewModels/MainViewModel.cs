@@ -1,5 +1,7 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Windows.Media;
 using System.Windows.Threading;
 using HardwareMonitor.Services;
 
@@ -9,7 +11,8 @@ public enum DrawerSection
 {
   None,
   Menu,
-  About
+  About,
+  Attach
 }
 
 public enum GpuTemperatureLevel
@@ -28,15 +31,23 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
   private readonly UpdateService _updateService;
   private readonly string? _settingsFilePath;
   private readonly object _pauseLock = new();
+  private readonly object _attachWakeLock = new();
   private CancellationTokenSource? _downloadCts;
   private Task? _pollingTask;
   private ReleaseAssetInfo? _pendingRelease;
   private TaskCompletionSource? _resumeTcs;
+  private TaskCompletionSource? _attachWakeTcs;
+  private bool _attachSignaled;
   private volatile bool _isPollingPaused;
   private long _wasPausedSinceLastSample;
+  private long _refreshGeneration;
+  private long _totalSystemRamBytes;
+  private int _desiredAttachedPid;
   private CpuSnapshot? _lastCpuSnapshot;
   private GpuSnapshot? _lastGpuSnapshot;
   private RamSnapshot? _lastRamSnapshot;
+  private AttachableWindowItem? _attachedTarget;
+  private AttachedProcessSnapshot? _lastAttachedSnapshot;
   private string? _lastRawGpuName;
   private bool _hasCachedGpuName;
   private bool _cachedGpuIsIntegrated;
@@ -65,6 +76,18 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
   private string _ramTooltipText = "Physical memory and commit charge";
   private bool _isPinned = true;
   private bool _isCompactMode;
+  private bool _hasAttachedProcess;
+  private bool _isAttachListEmpty;
+  private string _attachedProcessTitle = string.Empty;
+  private string _attachedCompactName = string.Empty;
+  private ImageSource? _attachedProcessIcon;
+  private double _attachedRamPercent;
+  private string _attachedRamText = "--";
+  private double _attachedGpuPercent;
+  private string _attachedGpuText = "0.0%";
+  private string _attachedTooltipText = string.Empty;
+
+  public ObservableCollection<AttachableWindowItem> ActiveWindows { get; } = new();
 
   public MainViewModel() : this(null, null)
   {
@@ -209,12 +232,79 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
       if (SetField(ref _isCompactMode, value))
       {
         OnPropertyChanged(nameof(IsNormalMode));
+        OnPropertyChanged(nameof(IsCompactAttachedRowVisible));
         OnPropertyChanged(nameof(ToggleModeMenuText));
       }
     }
   }
 
   public bool IsNormalMode => !_isCompactMode;
+
+  public bool HasAttachedProcess
+  {
+    get => _hasAttachedProcess;
+    private set
+    {
+      if (SetField(ref _hasAttachedProcess, value))
+        OnPropertyChanged(nameof(IsCompactAttachedRowVisible));
+    }
+  }
+
+  public bool IsCompactAttachedRowVisible => _isCompactMode && _hasAttachedProcess;
+
+  public bool IsAttachListEmpty
+  {
+    get => _isAttachListEmpty;
+    private set => SetField(ref _isAttachListEmpty, value);
+  }
+
+  public string AttachedProcessTitle
+  {
+    get => _attachedProcessTitle;
+    private set => SetField(ref _attachedProcessTitle, value);
+  }
+
+  public string AttachedCompactName
+  {
+    get => _attachedCompactName;
+    private set => SetField(ref _attachedCompactName, value);
+  }
+
+  public ImageSource? AttachedProcessIcon
+  {
+    get => _attachedProcessIcon;
+    private set => SetField(ref _attachedProcessIcon, value);
+  }
+
+  public double AttachedRamPercent
+  {
+    get => _attachedRamPercent;
+    private set => SetField(ref _attachedRamPercent, value);
+  }
+
+  public string AttachedRamText
+  {
+    get => _attachedRamText;
+    private set => SetField(ref _attachedRamText, value);
+  }
+
+  public double AttachedGpuPercent
+  {
+    get => _attachedGpuPercent;
+    private set => SetField(ref _attachedGpuPercent, value);
+  }
+
+  public string AttachedGpuText
+  {
+    get => _attachedGpuText;
+    private set => SetField(ref _attachedGpuText, value);
+  }
+
+  public string AttachedTooltipText
+  {
+    get => _attachedTooltipText;
+    private set => SetField(ref _attachedTooltipText, value);
+  }
 
   public string ToggleModeMenuText => _isCompactMode ? "Normal Mode" : "Compact Mode";
 
@@ -236,6 +326,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         OnPropertyChanged(nameof(IsDrawerOpen));
         OnPropertyChanged(nameof(IsMenuOpen));
         OnPropertyChanged(nameof(IsAboutOpen));
+        OnPropertyChanged(nameof(IsAttachOpen));
       }
     }
   }
@@ -245,6 +336,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
   public bool IsMenuOpen => _activeDrawerSection == DrawerSection.Menu;
 
   public bool IsAboutOpen => _activeDrawerSection == DrawerSection.About;
+
+  public bool IsAttachOpen => _activeDrawerSection == DrawerSection.Attach;
 
   public bool HasPendingUpdate
   {
@@ -325,6 +418,138 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     ActiveDrawerSection = ActiveDrawerSection == DrawerSection.About
         ? DrawerSection.None
         : DrawerSection.About;
+  }
+
+  public async Task OpenAttachSectionAsync()
+  {
+    if (ActiveDrawerSection == DrawerSection.Attach)
+    {
+      ActiveDrawerSection = DrawerSection.None;
+      return;
+    }
+
+    ActiveDrawerSection = DrawerSection.Attach;
+    await RefreshActiveWindowsAsync();
+  }
+
+  public async Task RefreshActiveWindowsAsync()
+  {
+    if (!TryGetLifetimeToken(out CancellationToken ct))
+      return;
+
+    long generation = Interlocked.Increment(ref _refreshGeneration);
+    IReadOnlyList<AttachableWindowItem> windows;
+    try
+    {
+      windows = await Task.Run(ActiveWindowEnumerator.EnumerateWindows, ct);
+    }
+    catch (OperationCanceledException)
+    {
+      return;
+    }
+
+    if (ct.IsCancellationRequested || generation != Volatile.Read(ref _refreshGeneration))
+      return;
+
+    ActiveWindows.Clear();
+    foreach (AttachableWindowItem window in windows)
+      ActiveWindows.Add(window);
+
+    IsAttachListEmpty = ActiveWindows.Count == 0;
+  }
+
+  public void AttachToProcess(AttachableWindowItem item)
+  {
+    ArgumentNullException.ThrowIfNull(item);
+
+    if (HasAttachedProcess && Volatile.Read(ref _desiredAttachedPid) == item.ProcessId)
+    {
+      _attachedTarget = item;
+      AttachedProcessTitle = item.DisplayTitle;
+      AttachedCompactName = item.CompactName;
+      AttachedProcessIcon = item.Icon;
+      if (_lastAttachedSnapshot is not null)
+      {
+        AttachedProcessSnapshot previous = _lastAttachedSnapshot;
+        _lastAttachedSnapshot = null;
+        ApplyAttachedSnapshot(previous, item.ProcessId);
+      }
+
+      ActiveDrawerSection = DrawerSection.None;
+      return;
+    }
+
+    ulong totalRam = _lastRamSnapshot?.TotalBytes ?? (ulong)Volatile.Read(ref _totalSystemRamBytes);
+    if (totalRam == 0)
+    {
+      try { totalRam = RamMonitor.Read().TotalBytes; } catch { }
+    }
+
+    if (!AttachedProcessMonitor.TrySampleMemory(
+            item.ProcessId,
+            totalRam,
+            out double ramPercent,
+            out ulong workingSet,
+            out ulong privateCommit))
+    {
+      DetachProcess();
+      return;
+    }
+
+    var initial = new AttachedProcessSnapshot(
+        IsAlive: true,
+        ramPercent,
+        workingSet,
+        privateCommit,
+        GpuUsagePercent: null,
+        DedicatedVramBytes: null,
+        CpuUsagePercent: null);
+
+    _attachedTarget = item;
+    _lastAttachedSnapshot = null;
+    AttachedProcessTitle = item.DisplayTitle;
+    AttachedCompactName = item.CompactName;
+    AttachedProcessIcon = item.Icon;
+    HasAttachedProcess = true;
+    Volatile.Write(ref _desiredAttachedPid, item.ProcessId);
+    ApplyAttachedSnapshot(initial, item.ProcessId);
+    SignalAttachWake();
+    ActiveDrawerSection = DrawerSection.None;
+  }
+
+  public void DetachProcess()
+  {
+    Volatile.Write(ref _desiredAttachedPid, 0);
+    _attachedTarget = null;
+    _lastAttachedSnapshot = null;
+
+    HasAttachedProcess = false;
+    AttachedProcessTitle = string.Empty;
+    AttachedCompactName = string.Empty;
+    AttachedProcessIcon = null;
+    AttachedRamPercent = 0.0;
+    AttachedRamText = "--";
+    AttachedGpuPercent = 0.0;
+    AttachedGpuText = "0.0%";
+    AttachedTooltipText = string.Empty;
+
+    if (ActiveDrawerSection == DrawerSection.Menu)
+      ActiveDrawerSection = DrawerSection.None;
+
+    SignalAttachWake();
+  }
+
+  private void SignalAttachWake()
+  {
+    TaskCompletionSource? tcs;
+    lock (_attachWakeLock)
+    {
+      _attachSignaled = true;
+      tcs = _attachWakeTcs;
+      _attachWakeTcs = null;
+    }
+
+    tcs?.TrySetResult();
   }
 
   public void ToggleDisplayMode()
@@ -590,6 +815,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
   private async Task PollLoopAsync(Dispatcher dispatcher, CancellationToken ct)
   {
+    AttachedProcessMonitor? loopAttachedMonitor = null;
     try
     {
       using var cpuMonitor = new CpuMonitor();
@@ -597,6 +823,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
       // Emit immediate RAM snapshot while CPU/GPU rate counters finish initial priming.
       var initialRam = RamMonitor.Read();
+      Volatile.Write(ref _totalSystemRamBytes, (long)initialRam.TotalBytes);
       await dispatcher.InvokeAsync(
           () => ApplyRam(initialRam),
           DispatcherPriority.Background,
@@ -604,23 +831,126 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
       // Brief prime interval so CPU/GPU appear almost immediately on launch.
       await Task.Delay(TimeSpan.FromMilliseconds(250), ct).ConfigureAwait(false);
-      await WaitIfPausedAndPrimeAsync(cpuMonitor, ct).ConfigureAwait(false);
-      await SampleAndApplyAsync(cpuMonitor, gpuMonitor, dispatcher, ct).ConfigureAwait(false);
+      await WaitIfPausedAndPrimeAsync(cpuMonitor, loopAttachedMonitor, ct).ConfigureAwait(false);
+      loopAttachedMonitor = await SyncAttachedMonitorAsync(loopAttachedMonitor, ct).ConfigureAwait(false);
+      await SampleAndApplyAsync(cpuMonitor, gpuMonitor, loopAttachedMonitor, dispatcher, ct).ConfigureAwait(false);
 
-      using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
-      while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+      long nextSystemSampleTick = Environment.TickCount64 + 1000;
+      while (!ct.IsCancellationRequested)
       {
-        await WaitIfPausedAndPrimeAsync(cpuMonitor, ct).ConfigureAwait(false);
-        await SampleAndApplyAsync(cpuMonitor, gpuMonitor, dispatcher, ct).ConfigureAwait(false);
+        int waitMs = (int)Math.Clamp(nextSystemSampleTick - Environment.TickCount64, 1, 1000);
+        bool wokeForAttach = await WaitForNextTickOrWakeAsync(waitMs, ct).ConfigureAwait(false);
+
+        if (wokeForAttach)
+        {
+          if (_isPollingPaused)
+          {
+            await WaitWhilePausedAsync(ct).ConfigureAwait(false);
+            nextSystemSampleTick = Environment.TickCount64 + 1000;
+          }
+
+          loopAttachedMonitor = await SyncAttachedMonitorAsync(loopAttachedMonitor, ct).ConfigureAwait(false);
+          if (loopAttachedMonitor is not null)
+            await SampleAttachedAndApplyAsync(loopAttachedMonitor, dispatcher, ct).ConfigureAwait(false);
+
+          continue;
+        }
+
+        await WaitIfPausedAndPrimeAsync(cpuMonitor, loopAttachedMonitor, ct).ConfigureAwait(false);
+        loopAttachedMonitor = await SyncAttachedMonitorAsync(loopAttachedMonitor, ct).ConfigureAwait(false);
+        await SampleAndApplyAsync(cpuMonitor, gpuMonitor, loopAttachedMonitor, dispatcher, ct).ConfigureAwait(false);
+        nextSystemSampleTick = Environment.TickCount64 + 1000;
       }
     }
     catch (OperationCanceledException)
     {
       // Expected on window close.
     }
+    catch (ObjectDisposedException)
+    {
+      // Expected if Dispose() races with loop shutdown.
+    }
+    finally
+    {
+      loopAttachedMonitor?.Dispose();
+    }
   }
 
-  private async Task WaitIfPausedAndPrimeAsync(CpuMonitor cpuMonitor, CancellationToken ct)
+  private async Task<bool> WaitForNextTickOrWakeAsync(int delayMs, CancellationToken ct)
+  {
+    TaskCompletionSource tcs;
+    lock (_attachWakeLock)
+    {
+      if (_attachSignaled)
+      {
+        _attachSignaled = false;
+        return true;
+      }
+
+      tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+      _attachWakeTcs = tcs;
+    }
+
+    using var tickCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+    tickCts.CancelAfter(delayMs);
+    try
+    {
+      await tcs.Task.WaitAsync(tickCts.Token).ConfigureAwait(false);
+      lock (_attachWakeLock)
+        _attachSignaled = false;
+      return true;
+    }
+    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+    {
+      lock (_attachWakeLock)
+      {
+        if (ReferenceEquals(_attachWakeTcs, tcs))
+          _attachWakeTcs = null;
+      }
+      return false;
+    }
+  }
+
+  private async Task<AttachedProcessMonitor?> SyncAttachedMonitorAsync(
+      AttachedProcessMonitor? currentMonitor,
+      CancellationToken ct)
+  {
+    int desiredPid = Volatile.Read(ref _desiredAttachedPid);
+    if (desiredPid <= 0)
+    {
+      currentMonitor?.Dispose();
+      return null;
+    }
+
+    if (currentMonitor is not null && currentMonitor.ProcessId == desiredPid)
+      return currentMonitor;
+
+    currentMonitor?.Dispose();
+    var nextMonitor = new AttachedProcessMonitor(desiredPid);
+    try
+    {
+      // Allow PDH GPU engine rate counters a brief baseline window on fresh attach.
+      await Task.Delay(TimeSpan.FromMilliseconds(250), ct).ConfigureAwait(false);
+    }
+    catch
+    {
+      nextMonitor.Dispose();
+      throw;
+    }
+
+    if (Volatile.Read(ref _desiredAttachedPid) != desiredPid)
+    {
+      nextMonitor.Dispose();
+      return null;
+    }
+
+    return nextMonitor;
+  }
+
+  private async Task WaitIfPausedAndPrimeAsync(
+      CpuMonitor cpuMonitor,
+      AttachedProcessMonitor? attachedMonitor,
+      CancellationToken ct)
   {
     if (_isPollingPaused)
       await WaitWhilePausedAsync(ct).ConfigureAwait(false);
@@ -628,23 +958,65 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     if (Interlocked.Exchange(ref _wasPausedSinceLastSample, 0) != 0)
     {
       cpuMonitor.Prime();
+      attachedMonitor?.Prime();
       await Task.Delay(TimeSpan.FromMilliseconds(250), ct).ConfigureAwait(false);
     }
+  }
+
+  private async Task SampleAttachedAndApplyAsync(
+      AttachedProcessMonitor monitor,
+      Dispatcher dispatcher,
+      CancellationToken ct)
+  {
+    int attachedPid = monitor.ProcessId;
+    AttachedProcessSnapshot snapshot;
+    try
+    {
+      ulong totalRam = (ulong)Volatile.Read(ref _totalSystemRamBytes);
+      if (totalRam == 0)
+        totalRam = RamMonitor.Read().TotalBytes;
+
+      snapshot = monitor.Read(totalRam);
+    }
+    catch (OperationCanceledException)
+    {
+      throw;
+    }
+    catch
+    {
+      return;
+    }
+
+    await dispatcher.InvokeAsync(
+        () => ApplyAttachedSnapshot(snapshot, attachedPid),
+        DispatcherPriority.Background,
+        ct);
   }
 
   private async Task SampleAndApplyAsync(
       CpuMonitor cpuMonitor,
       GpuMonitor gpuMonitor,
+      AttachedProcessMonitor? attachedMonitor,
       Dispatcher dispatcher,
       CancellationToken ct)
   {
     HardwareSnapshot snapshot;
+    AttachedProcessSnapshot? attachedSnapshot = null;
+    int? attachedPid = null;
+
     try
     {
       CpuSnapshot cpu = cpuMonitor.Read();
       GpuSnapshot gpu = gpuMonitor.Read();
       RamSnapshot ram = RamMonitor.Read();
+      Volatile.Write(ref _totalSystemRamBytes, (long)ram.TotalBytes);
       snapshot = new HardwareSnapshot(cpu, gpu, ram);
+
+      if (attachedMonitor is not null)
+      {
+        attachedPid = attachedMonitor.ProcessId;
+        attachedSnapshot = attachedMonitor.Read(ram.TotalBytes);
+      }
     }
     catch (OperationCanceledException)
     {
@@ -657,16 +1029,56 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     }
 
     await dispatcher.InvokeAsync(
-        () => ApplySnapshot(snapshot),
+        () => ApplySnapshot(snapshot, attachedSnapshot, attachedPid),
         DispatcherPriority.Background,
         ct);
   }
 
-  private void ApplySnapshot(HardwareSnapshot snapshot)
+  private void ApplySnapshot(
+      HardwareSnapshot snapshot,
+      AttachedProcessSnapshot? attachedSnapshot,
+      int? attachedPid)
   {
     ApplyCpu(snapshot.Cpu);
     ApplyGpu(snapshot.Gpu);
     ApplyRam(snapshot.Ram);
+
+    if (attachedSnapshot is not null && attachedPid.HasValue)
+      ApplyAttachedSnapshot(attachedSnapshot, attachedPid.Value);
+  }
+
+  internal void ApplyAttachedSnapshot(AttachedProcessSnapshot snapshot, int sampledPid)
+  {
+    if (Volatile.Read(ref _desiredAttachedPid) != sampledPid || _attachedTarget?.ProcessId != sampledPid)
+      return;
+
+    if (!snapshot.IsAlive)
+    {
+      DetachProcess();
+      return;
+    }
+
+    if (Equals(snapshot, _lastAttachedSnapshot))
+      return;
+
+    AttachedRamPercent = Math.Clamp(snapshot.RamUsagePercent, 0.0, 100.0);
+    AttachedRamText = FormatMemory(snapshot.WorkingSetBytes);
+
+    double gpuPct = Math.Clamp(snapshot.GpuUsagePercent ?? 0.0, 0.0, 100.0);
+    AttachedGpuPercent = gpuPct;
+    AttachedGpuText = $"{gpuPct:F1}%";
+
+    string vramPart = snapshot.DedicatedVramBytes.HasValue
+        ? $" | VRAM: {FormatMemory(snapshot.DedicatedVramBytes)}"
+        : string.Empty;
+    string cpuPart = snapshot.CpuUsagePercent.HasValue
+        ? $" | CPU: {snapshot.CpuUsagePercent.Value:F1}%"
+        : string.Empty;
+
+    AttachedTooltipText =
+        $"{_attachedTarget.Subtitle}\nRAM: {AttachedRamText} ({AttachedRamPercent:F1}%) | Commit: {FormatMemory(snapshot.PrivateCommitBytes)} | GPU: {AttachedGpuText}{vramPart}{cpuPart}";
+
+    _lastAttachedSnapshot = snapshot;
   }
 
   private void ApplyCpu(CpuSnapshot cpu)
@@ -905,6 +1317,10 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
   {
     if (Interlocked.Exchange(ref _disposed, 1) != 0)
       return;
+
+    Volatile.Write(ref _desiredAttachedPid, 0);
+    _attachedTarget = null;
+    _lastAttachedSnapshot = null;
 
     CancellationTokenSource? downloadCts = Interlocked.Exchange(ref _downloadCts, null);
     downloadCts?.Cancel();
