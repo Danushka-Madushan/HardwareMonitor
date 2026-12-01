@@ -6,7 +6,7 @@
     <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>1.4.2</Version>
+    <Version>1.5.0</Version>
     <Authors>Danushka-Madushan</Authors>
     <RepositoryUrl>https://github.com/Danushka-Madushan/HardwareMonitor</RepositoryUrl>
     <ApplicationManifest>app.manifest</ApplicationManifest>
